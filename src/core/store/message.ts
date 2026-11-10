@@ -1,3 +1,4 @@
+import { imageFileName } from '../image'
 import type { SchemaSet } from '../schema'
 import type { ProjectValue } from '../project'
 import { isRowChange } from './queue'
@@ -35,7 +36,12 @@ function describeChange(change: Change, schemas: SchemaSet): string {
   const schema = schemas.tables[change.table]
   const fields = Object.entries(change.values ?? {})
     .filter(([key]) => key !== (schema?.idField ?? 'id'))
-    .map(([key, value]) => `${fieldLabel(schemas, change.table, key)}: ${formatValue(value)}`)
+    .map(([key, value]) => {
+      // A photo reads as its file name, which is the file this same commit adds - or as removed.
+      const isImage = schema?.fields.find((f) => f.key === key)?.type === 'image'
+      const text = isImage ? (value === '' ? '(removed)' : imageFileName(value)) : formatValue(value)
+      return `${fieldLabel(schemas, change.table, key)}: ${text}`
+    })
 
   const detail = fields.length > 0 ? ` — ${fields.join(', ')}` : ''
   return `- save ${change.table}/${change.rowId}${detail}`

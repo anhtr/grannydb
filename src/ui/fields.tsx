@@ -21,13 +21,15 @@ import {
 import { appStore } from '../core/store'
 import { useLookup, useRefIds, useResolveRef, useTableSchema, useToday } from '../app/hooks'
 import { Button, FieldShell, inputClass, Link, Swatch } from './components'
+import { PhotoDisplay, PhotoInput } from './photo/PhotoInput'
 
 /**
  * The field-type registry.
  *
  * This is the app's main extension point. A schema field says `"type": "date"`; this table decides
- * what that means on screen. Adding `image` later is one entry here plus one entry in the schema
- * layer's validator, with nothing else touched.
+ * what that means on screen. A new type is one entry here plus one case in the schema layer's
+ * validator - unless, like `image`, its value stands for something outside the cell, in which case
+ * the storage and sync layers have to learn about it too (`core/image`).
  *
  * Parsing and validation deliberately live in `core/schema` instead: that half has to run in Node
  * during the build, where React does not exist.
@@ -997,6 +999,9 @@ export const fieldRenderers: Record<FieldType, FieldRenderer> = {
         </a>
       ),
   },
+
+  // The value is a repo path; what is shown is the picture it points at. See `photo/PhotoInput`.
+  image: { Input: PhotoInput, Display: PhotoDisplay },
 }
 
 export function rendererFor(field: FieldDef): FieldRenderer {

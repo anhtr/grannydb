@@ -105,12 +105,21 @@ Three ideas carry the design, each with its own page:
 | Offline install | Hand-written service worker, shell only | [0027](adr/0027-hand-written-service-worker-and-install.md) |
 | When to sync | On its own once there is a connection, debounced; opt-out per device | [0032](adr/0032-sync-automatically-when-there-is-a-connection.md) |
 | Project start date & target | Synced data in `project.json`, edited via the queue | [0028](adr/0028-project-settings-as-a-synced-json-document.md) |
+| Photos | JPEG files in the repo, about 100 KB each, under paths that are never rewritten | [0045](adr/0045-photos-are-files-in-the-repo.md), [0046](adr/0046-photo-paths-are-immutable.md) |
+| Photo files in a sync | Adds and deletes derived at replay; bytes wait beside the queue | [0047](adr/0047-file-changes-are-derived-at-replay.md), [0048](adr/0048-photo-bytes-are-kept-beside-the-queue.md) |
 
 ## What v1 does not do
 
-Photos, the blanket layout designer, bulk edit, yarn usage estimation. The architecture has seams
-for all of them — the commit layer already takes binary blobs, the field registry already takes new
-types — but none are built. See the issue list in the repo.
+The blanket layout designer and yarn usage estimation. The field registry takes new types and the
+routes are generic, so both have somewhere to go, but neither is built. See the issue list in the
+repo.
+
+Photos are part-built. The storage half exists: an `image` field type, files committed and removed
+alongside the CSV, and the check that keeps the two in step
+([data model](02-data-model.md#photos-a-cell-that-points-at-a-file),
+[sync engine](04-sync-engine.md#photos-file-changes-are-derived-not-queued)). No table has a photo
+field yet, because the half that makes one worth having - cropping a picture properly, and showing
+photos taken on another device - does not.
 
 Offline *was* on that list and is now built: the app installs to a home screen and opens with no
 network, showing the last data read on that device with the queue replayed on top. See

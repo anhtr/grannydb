@@ -44,6 +44,13 @@ If you already know these ideas from data engineering, here is where each one sh
 | Precached app shell | The service worker, so the page opens with no network — [operations](06-operations.md) |
 | Data contract test | `scripts/build-data.ts` failing CI — [operations](06-operations.md) |
 | Schema-on-read vs schema-on-write | CSV plus a validating pipeline — [data model](02-data-model.md) |
+| Pointer and payload (claim check) | A photo's path in the CSV and the queue, its bytes in a file — [data model](02-data-model.md) |
+| Immutable, uniquely named objects | Photo paths are written once; a replacement is a new path — [data model](02-data-model.md) |
+| Two-way referential integrity | One photo file, exactly one row — [data model](02-data-model.md) |
+| Intent vs derived effects (reconciliation) | File adds and deletes worked out at replay, never queued — [sync engine](04-sync-engine.md) |
+| Ordered writes across two stores | Photo bytes stored before the pointer is queued — [sync engine](04-sync-engine.md) |
+| Mark-and-sweep garbage collection | The device's photo store, swept at start-up — [sync engine](04-sync-engine.md) |
+| Backpressure | At most four blob uploads at once — [storage layer](03-storage-layer.md) |
 | Forward/backward schema compatibility | Unknown-column preservation — [data model](02-data-model.md) |
 
 ## Keeping these current

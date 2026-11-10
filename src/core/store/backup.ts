@@ -1,4 +1,5 @@
 import type { CsvTable } from '../csv'
+import { toBase64 } from '../github'
 import type { RepoConfig } from '../github'
 import { projectPath, serializeProject } from '../project'
 import type { ProjectDoc } from '../project'
@@ -16,8 +17,11 @@ import { toFile } from './sync'
  */
 export interface Backup {
   format: 'grannydb-backup'
-  /** Of this document's shape, so a later reader can tell what it is looking at. */
-  formatVersion: 1
+  /**
+   * Of this document's shape, so a later reader can tell what it is looking at. 2 added `photos`;
+   * a version 1 backup is a version 2 backup with none.
+   */
+  formatVersion: 2
   /** ISO 8601 instant the backup was made. */
   exportedAt: string
   /** Where the data was read from, and the commit it was read at (null for the published bundle). */
@@ -33,6 +37,13 @@ export interface Backup {
    * they say *what changed*, which the files alone do not.
    */
   pendingChanges: Change[]
+  /**
+   * Repo path to base64 JPEG, for photos the unsynced edits point at. Only those: a synced photo is
+   * in the repo like every synced cell, and the reason this file exists is what the repo does not
+   * have. A path listed in `pendingChanges` and missing here is a photo whose bytes this device had
+   * already lost when the backup was made.
+   */
+  photos: Record<string, string>
 }
 
 export interface BackupInput {
@@ -44,6 +55,8 @@ export interface BackupInput {
   /** `project.json` with the queue replayed on top - `AppState.project`. */
   project: ProjectDoc
   changes: readonly Change[]
+  /** Bytes for `pendingPhotoPaths(...)`, read from the device by the caller - this module stays pure. */
+  photos?: Readonly<Record<string, Uint8Array>>
   exportedAt: Date
 }
 
@@ -69,10 +82,11 @@ export function buildBackup(input: BackupInput): Backup {
   if (Object.keys(input.project).length > 0) files[projectPath(config.dataDir)] = serializeProject(input.project)
   return {
     format: 'grannydb-backup',
-    formatVersion: 1,
+    formatVersion: 2,
     exportedAt: input.exportedAt.toISOString(),
     source: { owner: config.owner, repo: config.repo, branch: config.branch, dataDir: config.dataDir, commit: input.commit },
     files,
     pendingChanges: [...input.changes],
+    photos: Object.fromEntries(Object.entries(input.photos ?? {}).map(([path, bytes]) => [path, toBase64(bytes)])),
   }
 }

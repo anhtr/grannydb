@@ -277,7 +277,7 @@ the validation and form behaviour described under `squares.csv` above:
 ### Field types
 
 `id`, `text`, `textarea`, `number`, `date`, `bool`, `enum`, `ref`, `reflist`, `color`, `colorlist`,
-`url`.
+`url`, `image`.
 
 A type is defined in two halves, deliberately split:
 
@@ -285,7 +285,11 @@ A type is defined in two halves, deliberately split:
   TypeScript. This half has to run in Node during the build.
 - **[`src/ui/fields.tsx`](../src/ui/fields.tsx)** — the `Input` and `Display` components.
 
-Adding `image` later is one entry in each. Nothing else changes.
+For most types that really is all there is: a rule about a string, and a control that edits one.
+`image` is the exception, and an earlier version of this page promised it would not be ("one entry
+in each, nothing else changes"). The two entries exist, and they are the small part. An `image`
+cell is a pointer to a *file*, and a file is something the rest of the system had never had to
+write, delete, or check for. That is its own section: [photos](#photos-a-cell-that-points-at-a-file).
 
 `colorlist` is `color`'s multi-value counterpart, the same `;`-joined-single-cell pattern `reflist`
 uses for `extra_yarns` rather than a second field or a join table — `yarns.hex` is one (`"#2a7f8c"`,
@@ -438,6 +442,80 @@ choosing in the sort panel (any number, not just two), and what they build is wh
 see [ADR 0020](adr/0020-default-sort-secondary-key.md) for why `thenBy` exists as a schema field at all,
 and [ADR 0023](adr/0023-priority-ordered-multi-key-sort.md) for the person-editable list it now seeds.
 
+## Photos: a cell that points at a file
+
+An `image` field holds a repo path, and the photo is a JPEG committed at that path:
+
+```
+squares.csv      id,…,photo
+                 S012,…,data/images/squares/S012-a1b2c3d4e5f6.jpg
+
+data/images/squares/S012-a1b2c3d4e5f6.jpg       ← about 100 KB, square
+```
+
+The CSV stays text a spreadsheet can open, and the bytes sit beside it in the same repo, in the
+same commit, under the same history. This is the **pointer and payload** split (messaging people
+call it a *claim check*): the small thing that travels everywhere carries a reference, and the big
+thing is stored once and fetched by whoever needs it. Why the payload is in the repo at all, rather
+than somewhere built for images, is [ADR 0045](adr/0045-photos-are-files-in-the-repo.md).
+
+No table uses the type yet. The machinery below is in place and tested; `squares` gains its `photo`
+field when the screens that show one are built.
+
+### The path is written once
+
+`{dataDir}/images/{table}/{rowId}-{token}.jpg`, where the token is twelve random hex characters
+(`imagePath` in [`core/image/paths.ts`](../src/core/image/paths.ts)).
+
+A path is **immutable**: once a file is committed at it, nothing ever writes that path again.
+Replacing a photo makes a new token, so a new path, so *the cell changes*. That one decision is
+what lets a photo ride on everything that already exists. A changed cell is a field-level operation
+in the queue, it merges last-writer-wins like any other field, it shows up in the commit message,
+and a copy of the bytes cached on a device can never be stale because the name it was cached under
+will never mean anything else. It is the same idea as a content-hashed asset filename
+(`index-BX3k9.js`), and it costs the same thing: old files do not get overwritten, so something has
+to delete them. See [ADR 0046](adr/0046-photo-paths-are-immutable.md).
+
+The row id in the name is for people. It keeps the folder readable and makes the next rule visible
+in a directory listing. Nothing reads it back to decide which row a file belongs to - the cell is
+the only pointer - so a file named by hand (`data/images/squares/front.jpg`) is equally valid.
+
+### One file, one row
+
+A `ref` field needs integrity in one direction: the yarn a square names must exist, and a yarn no
+square uses harms nothing. A photo needs it in **both**:
+
+- a cell must point at a file that exists, inside its own table's folder
+- a file under `{dataDir}/images/` must be pointed at by exactly one row
+
+The second half is there because of what an unreferenced file is: 100 KB that no screen will ever
+show and no code will ever clean up, in a history that keeps it forever. `validateImages`
+([`core/image/validate.ts`](../src/core/image/validate.ts)) checks both, and unlike every other
+rule it cannot do so from the tables alone - it takes the list of files that exist as a second
+input. Where that list comes from, and whether a failure blocks, differs between CI and the app;
+see [the data contract](06-operations.md#the-data-contract).
+
+`validateValue`'s own `image` case only judges the string: blank, or a relative `.jpg` path with
+forward slashes and no `..`. That is the split to keep in mind - *shape* is a property of a cell,
+*existence* is a property of the repo.
+
+### What it costs
+
+- **Git never forgets a blob.** 400 squares at 100 KB is 40 MB, and every replaced photo stays in
+  history as well. Removing a file shrinks the checkout, not the clone. GitHub is comfortable with
+  repos far larger, but this is the first thing in the project that grows without bound.
+- **The repo is public, so the photos are.** A removed photo is still in an old commit. The app
+  re-encodes every picture through a canvas before it stores it, which drops the camera's metadata
+  (EXIF, GPS position), and the data check refuses a file over 150 KB so that a camera original
+  cannot be dropped into the folder by hand.
+- **Deleting a row in a spreadsheet leaves its file behind**, and the data check then fails until
+  the file is deleted too. The app removes a photo when *its own* edit is what un-referenced it
+  ([sync engine](04-sync-engine.md#photos-file-changes-are-derived-not-queued)); it does not go
+  looking for loose files to delete, because a file nothing points at might be one a person is
+  about to point a row at.
+- **A photo cannot be bulk-edited or searched.** The field is left out of both: one file belongs to
+  one row, and a path would match a search for "images" or "jpg" on every square that has one.
+
 ## Schema evolution policy
 
 **Additive by default.** Adding a field is always safe: the writer appends the column, existing rows
@@ -463,6 +541,7 @@ introducing a status of `dune` or a `main_yarn` pointing at a yarn that does not
 So enforcement moves to the pipeline. `validateDataset` runs in two places — in the app before a
 sync, and in [`scripts/build-data.ts`](../scripts/build-data.ts) during the build, where it fails
 CI. Same function, same rules, so the app's beliefs and CI's enforcement cannot drift apart. That is
-a **data contract test** at the boundary where data enters the system.
+a **data contract test** at the boundary where data enters the system. `validateImages` is held to
+the same arrangement for the rule that involves files.
 
 Details in [operations](06-operations.md).

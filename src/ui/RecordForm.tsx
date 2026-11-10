@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CsvRow } from '../core/csv'
 import { changeStatus, effectiveValue, fieldByKey, fillStatusDates, statusDateIssues, validateValue } from '../core/schema'
 import type { FieldDef, ResolveRef, TableSchema } from '../core/schema'
+import { imageFields, withRowId } from '../core/image'
 import { appStore } from '../core/store'
 import { useAppState, useRefIds, useResolveRef, useRow, useTableSchema, useToday } from '../app/hooks'
 import { goBack, setLeaveGuard, useNavigate } from '../app/router'
@@ -163,7 +164,15 @@ export function RecordForm({ table, id }: { table: string; id?: string }) {
     const changed = !existing || unsaved.current
     try {
       // A new record is written whole, defaults included; an existing one only where it was edited.
-      await appStore.save(table, recordId, existing ? (edits ?? {}) : current)
+      const values = existing ? (edits ?? {}) : { ...current }
+      if (!existing) {
+        // A photo is named after the id the form showed when it was picked, and a re-read while the
+        // form was open can have moved the id on. Rename to match; the bytes are filed by token.
+        for (const field of imageFields(schema)) {
+          if (values[field.key]) values[field.key] = withRowId(values[field.key], recordId)
+        }
+      }
+      await appStore.save(table, recordId, values)
       unsaved.current = false
       if (changed) notify(`${existing ? 'Saved' : 'Added'} ${schema.labelSingular.toLowerCase()} ${recordId}`)
       navigate(`/${table}/${recordId}`, { replace: true })

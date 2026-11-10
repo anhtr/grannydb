@@ -44,6 +44,8 @@ export interface ChangeBase {
 /** A cell as the screens show it: a `ref` by the title of what it points at, a `reflist` likewise. */
 function displayValue(field: FieldDef | undefined, value: string, resolve: ResolveRef): string {
   if (!field || value === '') return value
+  // A path is the storage, not the news. Which photo it is, the record's own page shows.
+  if (field.type === 'image') return 'Photo'
   if (field.type === 'reflist' && field.refTable) {
     return splitList(value, field.separator ?? ';')
       .map((id) => refDisplayLabel({ type: 'ref', refTable: field.refTable }, id, resolve))
@@ -98,7 +100,8 @@ export function describeChange(change: Change, base: ChangeBase, resolve: Resolv
     lines.push({
       label: field?.label ?? key,
       from: isNew ? '' : displayValue(field, baseRow?.[key] ?? '', resolve),
-      to: displayValue(field, value, resolve),
+      // Both sides of a replaced photo would otherwise read "Photo", which says nothing changed.
+      to: field?.type === 'image' && value !== '' ? 'New photo' : displayValue(field, value, resolve),
     })
   }
 

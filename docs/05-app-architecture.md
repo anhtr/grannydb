@@ -7,15 +7,20 @@ src/
   core/            no React. Pure TypeScript, testable without a DOM.
     csv/           parse, serialize, row operations
     schema/        types, loader, validation, search/filter/sort resolution, cross-table counts
-    github/        config, HTTP client, snapshot reads, commits, auth
+    github/        config, HTTP client, snapshot reads, the file listing, commits, auth
+    image/         photo paths and their naming rule, the one-file-one-row check, and the search
+                   for an encoding that fits the size budget (the encoder itself is passed in)
     project/       project.json: parse, validate, read start date, targets and time zone, apply key edits
     prefs/         device-local app preferences (per-table list filters/sort, auto sync, theme)
     date.ts        today in the project's time zone, calendar days as integers, and the one
                    definition of a week (Monday first)
     timeline.ts    finished squares bucketed by day, week and weekday, with moving averages
     store/         change queue, merge, sync and when to run it automatically, the offline
-                   snapshot cache, persistent-storage requests, the downloadable backup, the app store
+                   snapshot cache, persistent-storage requests, the downloadable backup, photo
+                   bytes on the device and the plan of file changes a sync makes, the app store
   ui/              shared React: primitives, field renderers, generic list/detail/form
+    photo/         the `image` field's control, and the two things that need a browser: decoding
+                   a picked file onto a canvas, and encoding a canvas as JPEG
   features/        one folder per screen that is more than "a table"
   app/             router, hooks, shell, service-worker registration, the install prompt, the
                    theme choice
@@ -30,7 +35,7 @@ directly and runs them in Node during the build. The rules CI enforces and the r
 believes are literally the same code, so they cannot drift.
 
 Second, everything interesting — CSV round-tripping, queue collapsing, replay semantics, the whole
-commit protocol - is testable by calling functions. All but five of the test files run in a plain
+commit protocol - is testable by calling functions. All but six of the test files run in a plain
 Node environment with no DOM. That is why the tests are fast and why they are about behaviour
 rather than markup.
 
@@ -62,8 +67,42 @@ other tables' `ref` fields — it stays fully routable at `/things`, just off th
 ### 3. Add a field type → two entries
 
 A `parse`/`validate` case in [`core/schema/validate.ts`](../src/core/schema/validate.ts), and an
-`Input`/`Display` pair in [`ui/fields.tsx`](../src/ui/fields.tsx). This is the path for `image`,
-`rating`, `multi-enum`, `duration`.
+`Input`/`Display` pair in [`ui/fields.tsx`](../src/ui/fields.tsx). This is the path for `rating`,
+`multi-enum`, `duration` - any type whose value is the whole of the thing.
+
+`image` took those two entries and a good deal more, and the reason is worth generalising: its
+value is a *pointer*, and the thing pointed at lives outside the table. Everything the two entries
+do not cover is about that other thing - storing it on the device, committing and deleting it,
+checking it exists. A type like that is not an extension of the field registry; it is a small
+subsystem that happens to plug in there.
+
+#### Where the photo code sits, and why it is split
+
+```
+core/image/paths.ts          what a photo path is                       pure
+core/image/validate.ts       the one-file-one-row rule                  pure
+core/image/encodePolicy.ts   which size and quality to try next         pure, encoder injected
+core/store/imagePlan.ts      file adds and deletes for a sync           pure
+core/store/photos.ts         bytes on the device (IndexedDB)            no React
+ui/photo/decode.ts           file → canvas                              needs a browser
+ui/photo/encode.ts           canvas → JPEG bytes                        needs a browser
+ui/photo/PhotoInput.tsx      the Input and Display for the registry     React
+app/usePhoto.ts              a path → something an <img> can show       React hook
+```
+
+The line between the first five and the rest is the `core/` rule doing its job. A canvas does not
+exist in Node, so anything touching one cannot be in `core/` - but the *decisions* around the
+canvas can. `encodeWithinBudget` is the clearest case: finding the largest JPEG under 100 KB is a
+search over sizes and qualities, and the search does not care what produces the bytes. So it takes
+the encoder as an argument (`encodePolicy.ts`), the browser hands it `canvas.toBlob`
+(`ui/photo/encode.ts`), and a test hands it a function that returns a byte count. This is
+**dependency injection** at its plainest, and the same move as `syncChanges` taking a `photos`
+getter instead of importing the store: the part with the logic stays a function of its arguments.
+
+`PhotoInput` is deliberately plain for now: pick a file, crop the centre square, encode. The
+four-corner crop and colour correction the feature is meant to have arrive in the same place.
+`usePhoto` reads the device's store only; fetching a photo this device has never held is not built
+yet, and until it is a photo taken on another device shows as "Not stored on this device".
 
 ### 4. Add a custom screen → `FIXED_ROUTES`
 
@@ -446,6 +485,9 @@ Coverage is deliberately concentrated where a bug loses data rather than annoys 
 | `ui/__tests__/BulkEdit.render.test.tsx` | the bulk-edit dialog mounted on the fixture data: the preview shown is the plan queued, one field-level operation per row (jsdom) |
 | `ui/__tests__/RefPicker.render.test.tsx` | the `ref` picker as a combobox: the roles and ids a screen reader follows, the arrow keys moving `aria-activedescendant`, Enter picking, the `pickerFields` line under an option (jsdom) |
 | `backup.test.ts` | the downloadable backup: each CSV as the next sync would write it with pending edits applied, unknown columns and project keys kept, the queue alongside |
+| `image.test.ts` | photo paths and renaming, the one-file-one-row check, the plan of file adds and deletes for each before/after pair, the device photo store and its sweep, the encode search against a fake encoder |
+| `buildData.test.ts` | the data check run on a small repo built in a temp folder: a pointer with no file, a file with no row, a file over the size limit |
+| `ui/__tests__/PhotoInput.render.test.tsx` | the photo control with the canvas stubbed: the bytes are stored before the form hears the path, and each replacement gets a new path (jsdom) |
 | `prefs.test.ts` | device preferences read back from storage; a missing or unknown theme reads as "system" |
 | `theme.test.ts` | `applyTheme`: the `data-theme` mark and the two chrome-colour metas for each choice, and the mark removed for "system" (jsdom) |
 | `appVersion.test.ts` | the version read from a changelog heading, and that the real changelog's first heading is one it can read |
@@ -454,7 +496,9 @@ Coverage is deliberately concentrated where a bug loses data rather than annoys 
 `sync.test.ts` is the important one. It stands up a fake GitHub that enforces fast-forward-only ref
 updates, then moves the branch in the window between our read and our write. That is the design's
 central claim — a conflict is recoverable by replaying, not a lost edit — and it is worth testing
-rather than trusting the prose.
+rather than trusting the prose. The same fake keeps binary blobs, lists its tree, and refuses a
+delete of a file it does not have, so the photo half of a sync is tested as commits too: what was
+added, what was removed, and that both sit in the one commit with the CSV.
 
 `app.render.test.tsx` is a single smoke test, not a component suite. Typechecking cannot catch a
 crash at mount (a hook called conditionally, a value read before it loads), and finding that out on

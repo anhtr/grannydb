@@ -11,6 +11,17 @@ export interface Issue {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+/**
+ * A repo path to a JPEG: relative, forward slashes, no climbing out with `..`. Only the shape is
+ * judged here - whether the file exists, and whether another row has it, needs the list of files
+ * and is `validateImages` in `core/image`.
+ */
+function isImagePath(value: string): boolean {
+  if (!/\.jpe?g$/i.test(value) || /[\\\s]/.test(value)) return false
+  // An empty first segment is a leading slash; `.` and `..` are the two ways out of the folder.
+  return !value.split('/').some((part) => part === '' || part === '.' || part === '..')
+}
+
 const BOOL_VALUES = new Set(['yes', 'no', 'true', 'false', '1', '0', ''])
 
 export function splitList(value: string, separator = ';'): string[] {
@@ -109,6 +120,9 @@ export function validateValue(
       } catch {
         return `${field.label} must be a full URL`
       }
+    case 'image':
+      if (!isImagePath(v)) return `${field.label} must be the repo path of a .jpg file`
+      return null
     case 'ref':
       if (refIds && !refIds.has(v)) return `${field.label} points at "${v}", which does not exist`
       return null

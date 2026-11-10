@@ -8,7 +8,7 @@ export class SchemaError extends Error {
 }
 
 const FIELD_TYPES: readonly FieldType[] = [
-  'id', 'text', 'textarea', 'number', 'date', 'bool', 'enum', 'ref', 'reflist', 'color', 'colorlist', 'url',
+  'id', 'text', 'textarea', 'number', 'date', 'bool', 'enum', 'ref', 'reflist', 'color', 'colorlist', 'url', 'image',
 ]
 
 function str(obj: Record<string, unknown>, key: string, where: string): string {
