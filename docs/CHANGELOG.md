@@ -4,6 +4,47 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.64, photos: the camera and the corner editor
+
+Second of three changes for a photo per square (issue #8): how a picture becomes a photo. **Still
+nothing new on screen** - no table has a photo field until the last part, showing photos taken on
+another device, is in. The control described here is what an `image` field gets once one exists.
+
+**App**
+- **Every photo is straightened.** After a picture is taken or chosen, an editor opens on it with a
+  marker on each corner of a shape; put them on the corners of the square and the result is the
+  square as if photographed from directly above, whatever angle it was really taken at. There is
+  no way to skip it, so every stored photo is a true square
+  ([app architecture](05-app-architecture.md#from-a-picked-file-to-a-stored-photo),
+  [ADR 0049](adr/0049-the-perspective-warp-is-hand-written.md)).
+- The markers drag under a finger or a mouse, and move with the arrow keys (Shift for bigger
+  steps). A magnifier shows what is under the marker being moved, and a small copy of the result
+  updates as they move. Corners that are crossed over or bunched together are refused, with the
+  reason.
+- **Take photo** opens the phone's camera and is shown on devices with a touchscreen; **Choose
+  photo** picks an existing picture and is always there. The camera is the phone's own app, not a
+  viewfinder in the page, so there is no camera permission to grant
+  ([ADR 0050](adr/0050-the-camera-is-a-file-input.md)).
+- **Correct colours**, a tick box in the editor, for a square photographed on a card with a white
+  dot and a black dot. Two more markers go on the dots, and the photo's colours are shifted so the
+  dots come out the same in every photo - which is what makes squares photographed in different
+  light comparable. It says so, and will not apply, if the white dot is overexposed or the markers
+  are not on two clearly different things. Off by default; the choice is remembered per device
+  ([ADR 0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md)).
+
+**Under the hood**
+- New in `core/image/`: `quad.ts` (the four corners and when they are unusable), `homography.ts`
+  (the perspective matrix and the warp), `levels.ts` (the colour fit). All arithmetic on arrays,
+  tested in Node - including a chequerboard drawn in perspective and warped back.
+- New in `ui/photo/`: `PhotoEditor.tsx`, and `pixels.ts`, which holds every canvas call the editor
+  makes so that the editor's behaviour can be tested in jsdom without one.
+- New device preference `Prefs.correctColours`. Preferences saved before it read as off.
+- The centre-crop the control used in v0.1.63 is gone; `PhotoInput` now always goes decode →
+  editor → encode.
+- Checked by hand in a real browser, which the automated tests cannot do: a synthetic photo with
+  known corners and colours, driven with touch and with a mouse, came out square, under 100 KB,
+  and with its colours recovered to within two levels.
+
 ## 2026-12-14 - v0.1.63, photos: the storage half
 
 First of three changes for a photo per square (issue #8). This one is the part underneath: how a

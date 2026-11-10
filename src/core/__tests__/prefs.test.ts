@@ -33,6 +33,13 @@ describe('prefs', () => {
     expect(loadPrefs().theme).toBe('system')
   })
 
+  it('remembers whether photos are colour corrected, and reads older prefs as not', () => {
+    stubStorage({ 'grannydb.prefs': JSON.stringify({ lists: {}, autoSync: true, theme: 'dark' }) })
+    expect(loadPrefs().correctColours).toBe(false)
+    savePrefs({ ...loadPrefs(), correctColours: true })
+    expect(loadPrefs()).toMatchObject({ theme: 'dark', correctColours: true })
+  })
+
   it('falls back to the defaults when storage holds something unreadable or is not there at all', () => {
     stubStorage({ 'grannydb.prefs': '{not json' })
     expect(loadPrefs()).toEqual(DEFAULT_PREFS)

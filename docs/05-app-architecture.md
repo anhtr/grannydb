@@ -8,10 +8,13 @@ src/
     csv/           parse, serialize, row operations
     schema/        types, loader, validation, search/filter/sort resolution, cross-table counts
     github/        config, HTTP client, snapshot reads, the file listing, commits, auth
-    image/         photo paths and their naming rule, the one-file-one-row check, and the search
-                   for an encoding that fits the size budget (the encoder itself is passed in)
+    image/         photo paths and their naming rule, the one-file-one-row check, the search
+                   for an encoding that fits the size budget (the encoder itself is passed in),
+                   and the arithmetic of the photo editor: the four-corner shape, the warp that
+                   straightens it, the colour correction
     project/       project.json: parse, validate, read start date, targets and time zone, apply key edits
-    prefs/         device-local app preferences (per-table list filters/sort, auto sync, theme)
+    prefs/         device-local app preferences (per-table list filters/sort, auto sync, theme,
+                   whether photos are colour corrected)
     date.ts        today in the project's time zone, calendar days as integers, and the one
                    definition of a week (Monday first)
     timeline.ts    finished squares bucketed by day, week and weekday, with moving averages
@@ -19,8 +22,9 @@ src/
                    snapshot cache, persistent-storage requests, the downloadable backup, photo
                    bytes on the device and the plan of file changes a sync makes, the app store
   ui/              shared React: primitives, field renderers, generic list/detail/form
-    photo/         the `image` field's control, and the two things that need a browser: decoding
-                   a picked file onto a canvas, and encoding a canvas as JPEG
+    photo/         the `image` field's control and the editor it opens, and the things that need
+                   a browser: decoding a picked file onto a canvas, reading and painting pixels,
+                   and encoding a canvas as JPEG
   features/        one folder per screen that is more than "a table"
   app/             router, hooks, shell, service-worker registration, the install prompt, the
                    theme choice
@@ -35,7 +39,7 @@ directly and runs them in Node during the build. The rules CI enforces and the r
 believes are literally the same code, so they cannot drift.
 
 Second, everything interesting — CSV round-tripping, queue collapsing, replay semantics, the whole
-commit protocol - is testable by calling functions. All but six of the test files run in a plain
+commit protocol - is testable by calling functions. All but seven of the test files run in a plain
 Node environment with no DOM. That is why the tests are fast and why they are about behaviour
 rather than markup.
 
@@ -79,18 +83,23 @@ subsystem that happens to plug in there.
 #### Where the photo code sits, and why it is split
 
 ```
-core/image/paths.ts          what a photo path is                       pure
-core/image/validate.ts       the one-file-one-row rule                  pure
-core/image/encodePolicy.ts   which size and quality to try next         pure, encoder injected
-core/store/imagePlan.ts      file adds and deletes for a sync           pure
-core/store/photos.ts         bytes on the device (IndexedDB)            no React
-ui/photo/decode.ts           file → canvas                              needs a browser
-ui/photo/encode.ts           canvas → JPEG bytes                        needs a browser
-ui/photo/PhotoInput.tsx      the Input and Display for the registry     React
-app/usePhoto.ts              a path → something an <img> can show       React hook
+core/image/paths.ts          what a photo path is                            pure
+core/image/validate.ts       the one-file-one-row rule                       pure
+core/image/encodePolicy.ts   which size and quality to try next              pure, encoder injected
+core/image/quad.ts           the four corners, and when they are unusable    pure
+core/image/homography.ts     the warp from those corners to a square         pure
+core/image/levels.ts         colour correction from a white and a black dot  pure
+core/store/imagePlan.ts      file adds and deletes for a sync                pure
+core/store/photos.ts         bytes on the device (IndexedDB)                 no React
+ui/photo/decode.ts           file → canvas                                   needs a browser
+ui/photo/pixels.ts           canvas → numbers, numbers → canvas              needs a browser
+ui/photo/encode.ts           canvas → JPEG bytes                             needs a browser
+ui/photo/PhotoEditor.tsx     the corner-marking dialog                       React
+ui/photo/PhotoInput.tsx      the Input and Display for the registry          React
+app/usePhoto.ts              a path → something an <img> can show            React hook
 ```
 
-The line between the first five and the rest is the `core/` rule doing its job. A canvas does not
+The line between the `core/` files and the rest is the `core/` rule doing its job. A canvas does not
 exist in Node, so anything touching one cannot be in `core/` - but the *decisions* around the
 canvas can. `encodeWithinBudget` is the clearest case: finding the largest JPEG under 100 KB is a
 search over sizes and qualities, and the search does not care what produces the bytes. So it takes
@@ -99,10 +108,83 @@ the encoder as an argument (`encodePolicy.ts`), the browser hands it `canvas.toB
 **dependency injection** at its plainest, and the same move as `syncChanges` taking a `photos`
 getter instead of importing the store: the part with the logic stays a function of its arguments.
 
-`PhotoInput` is deliberately plain for now: pick a file, crop the centre square, encode. The
-four-corner crop and colour correction the feature is meant to have arrive in the same place.
 `usePhoto` reads the device's store only; fetching a photo this device has never held is not built
 yet, and until it is a photo taken on another device shows as "Not stored on this device".
+
+#### From a picked file to a stored photo
+
+A picture becomes a photo in three steps, and `PhotoInput` offers no way round any of them:
+
+```
+file ── decodeImage ──▶ canvas ── PhotoEditor ──▶ square canvas ── encodeSquare ──▶ JPEG ≤ 100 KB
+        upright, ≤ 2048 px        four corners,                    largest size and
+        on the long edge          optional colour fix              quality that fits
+```
+
+**Where the file comes from.** Two hidden file inputs. "Choose photo" is an ordinary one. "Take
+photo" is the same with `capture="environment"`, which on a phone opens the camera app and hands
+back the picture it took; it is offered only where `(any-pointer: coarse)` matches, because on a
+desktop browser `capture` means nothing and the button would open the same file chooser as the one
+beside it. The page never opens a camera stream itself
+([ADR 0050](adr/0050-the-camera-is-a-file-input.md)).
+
+**The editor** ([`PhotoEditor.tsx`](../src/ui/photo/PhotoEditor.tsx)) is a modal dialog showing the
+picture with a marker on each corner of the square. What comes out is the inside of that shape
+pulled straight - a perspective correction, so a square photographed from any angle is stored as
+if photographed from directly above
+([ADR 0049](adr/0049-the-perspective-warp-is-hand-written.md)). The details that are decisions
+rather than layout:
+
+- **A marker's position is state in picture pixels, never in screen pixels.** The stage is a box
+  with the picture's aspect ratio; markers are placed by percentage and a pointer is converted
+  through the stage's bounding box. The numbers handed to the warp are therefore the numbers on
+  screen whatever size the dialog is drawn at, and nothing has to be recomputed on resize or
+  rotation.
+- **Markers are real buttons.** A finger or mouse drags one (pointer events, with the pointer
+  captured so the drag survives leaving the 44 px target, and `touch-action: none` so the browser
+  does not take the gesture for a scroll). Tab reaches each in order, named "Top left corner" and
+  so on, and the arrow keys move it - a five-hundredth of the picture a press, ten times that with
+  Shift. A drag is never the only way to do something.
+- **A loupe** shows the pixels under the marker being moved, magnified, on the far side of the
+  picture from it - a finger covers exactly the thing it is trying to place. It is drawn only
+  while a marker is being dragged or moved with the keys.
+- **The result is shown as it will be stored**, redrawn on every move. A 192-pixel warp is a few
+  milliseconds; the full-size one is run once, on "Use photo".
+- **Shapes that cannot be straightened are refused, with the reason.** `quadProblem`
+  ([`core/image/quad.ts`](../src/core/image/quad.ts)) rejects corners that are crossed over (the
+  shape is not convex, or runs anticlockwise - a mirrored photo) or too close together, the
+  outline turns red, and "Use photo" is disabled and described by the message.
+- **It does not close on a click outside**, unlike the other dialogs. A drag that ends past the
+  edge of the picture ends on the backdrop, and would throw away the corners just placed.
+- **It is rendered through a portal to `<body>`.** The control sits inside the record's `<form>`,
+  and a dialog inside a form submits it when Enter is pressed on one of its inputs.
+
+**Colour correction** is a tick box in the editor, off unless the device last used it
+(`Prefs.correctColours` - a habit of the person photographing, not a fact about a photo, so it is
+a device preference and not a column). Ticked, two more markers appear, White and Black, to be put
+on the white dot and the black dot of the card the square is photographed on. Each reads the mean
+of a small disc of pixels; `levels` ([`core/image/levels.ts`](../src/core/image/levels.ts)) turns
+the two readings into a lookup table per colour channel that maps them to fixed targets, and the
+warp applies it as it writes each pixel. It refuses, with the reason, when the white reading has
+clipped or the two are too close to measure a difference between
+([ADR 0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md)).
+
+#### Three kinds of test for one feature
+
+The editor is where the `core/` rule pays for itself a second time, and the split is finer than
+"logic here, UI there":
+
+| What | Where | Tested in | Why there |
+|---|---|---|---|
+| Which shapes are usable, the warp, the colour fit | `core/image/` | Node | Arithmetic on arrays of numbers. A chequerboard "photographed" at an angle is warped back and compared cell by cell. |
+| Which marker moves, what the keys do, when Use is refused | `PhotoEditor.tsx` | jsdom, with `pixels.ts` replaced | Needs elements and events, but no real pixels. |
+| `getImageData`, `drawImage`, `putImageData` | `ui/photo/pixels.ts` | by hand, in a browser | jsdom has no canvas. Each function is one or two canvas calls around something already tested. |
+
+The third row is the honest one. A test double for the canvas would be testing the double, so the
+part that cannot be tested automatically is made as small as it can be and kept free of decisions -
+the **humble object** pattern. What automated tests cannot tell you (does a finger drag work, is
+the JPEG really under the budget) was checked by driving the editor in a real browser against a
+synthetic photo with known colours and corners.
 
 ### 4. Add a custom screen → `FIXED_ROUTES`
 
@@ -486,9 +568,11 @@ Coverage is deliberately concentrated where a bug loses data rather than annoys 
 | `ui/__tests__/RefPicker.render.test.tsx` | the `ref` picker as a combobox: the roles and ids a screen reader follows, the arrow keys moving `aria-activedescendant`, Enter picking, the `pickerFields` line under an option (jsdom) |
 | `backup.test.ts` | the downloadable backup: each CSV as the next sync would write it with pending edits applied, unknown columns and project keys kept, the queue alongside |
 | `image.test.ts` | photo paths and renaming, the one-file-one-row check, the plan of file adds and deletes for each before/after pair, the device photo store and its sweep, the encode search against a fake encoder |
+| `imageWarp.test.ts` | the photo editor's arithmetic: which four corners are refused, the homography and its inverse, a chequerboard photographed at an angle coming back straight, and the colour correction - its targets, a tint removed, and the readings it refuses |
 | `buildData.test.ts` | the data check run on a small repo built in a temp folder: a pointer with no file, a file with no row, a file over the size limit |
-| `ui/__tests__/PhotoInput.render.test.tsx` | the photo control with the canvas stubbed: the bytes are stored before the form hears the path, and each replacement gets a new path (jsdom) |
-| `prefs.test.ts` | device preferences read back from storage; a missing or unknown theme reads as "system" |
+| `ui/__tests__/PhotoInput.render.test.tsx` | the photo control with the canvas stubbed: every picked file goes through the editor, the bytes are stored before the form hears the path, each replacement gets a new path, and the camera is offered only to a coarse pointer (jsdom) |
+| `ui/__tests__/PhotoEditor.render.test.tsx` | the corner-marking dialog with the canvas stubbed: dragging and arrow keys move a marker and stop at the picture's edge, crossed corners and a misplaced colour marker refuse with the reason, Use hands back the shape that is on screen (jsdom) |
+| `prefs.test.ts` | device preferences read back from storage; a missing or unknown theme reads as "system", and prefs saved before colour correction existed read as off |
 | `theme.test.ts` | `applyTheme`: the `data-theme` mark and the two chrome-colour metas for each choice, and the mark removed for "system" (jsdom) |
 | `appVersion.test.ts` | the version read from a changelog heading, and that the real changelog's first heading is one it can read |
 | `app.render.test.tsx` | one end-to-end mount against a frozen fixture dataset (`src/core/__tests__/fixtures/data/`), not `data/*.csv` — real tracker data changes shape and content on its own schedule and has nothing to do with whether the app mounts |
