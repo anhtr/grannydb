@@ -30,9 +30,12 @@ export interface BulkEditPlan {
   skipped: BulkSkip[]
 }
 
-/** Every field but the id: an id is assigned once and is what the edit is addressed by. */
+/**
+ * Every field but the id and a photo. An id is assigned once and is what the edit is addressed by;
+ * a photo belongs to exactly one row, so "set this on all of them" is the one edit it cannot take.
+ */
 export function bulkEditableFields(schema: TableSchema): FieldDef[] {
-  return schema.fields.filter((f) => f.type !== 'id' && f.key !== schema.idField)
+  return schema.fields.filter((f) => f.type !== 'id' && f.type !== 'image' && f.key !== schema.idField)
 }
 
 /**

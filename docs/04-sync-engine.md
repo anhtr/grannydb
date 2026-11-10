@@ -75,7 +75,8 @@ tab, a killed browser, a dead battery. An hour of squares entered on a train mus
 tab staying open.
 
 `localStorage` would have worked for text, but IndexedDB stores structured data without
-`JSON.stringify` round-trips and has room for photo blobs later.
+`JSON.stringify` round-trips, and has room for photo bytes - which are kept there too, though not
+in the queue ([below](#the-bytes-live-beside-the-log)).
 
 One sharp edge, found by testing: `idb-keyval` touches `indexedDB` **synchronously**, so when
 storage is unavailable — private browsing, blocked site data — it throws before returning a promise
@@ -114,7 +115,8 @@ freshly fetched data. So what you saw on screen and what lands in the repo canno
   ┌─► 1. read the repo FRESH, pinned to a commit sha
   │   2. replay the whole queue onto that data
   │   3. serialise only the tables whose bytes actually changed
-  │   4. commit, refusing to move the branch if it shifted
+  │   4. work out which photo files that needs added and removed
+  │   5. commit, refusing to move the branch if it shifted
   │        │
   │        ├── success ──► drop the sent changes, reload
   └────────┴── StaleHeadError ──► loop
@@ -160,7 +162,9 @@ branch: the device proposes an id, the repo's current state decides whether it s
 **Validation is advisory here.** `validateDataset` runs against the merged result and any issues are
 reported on the sync screen, but they do not block the commit. Refusing to save your work because a
 `design_id` points somewhere odd would be the wrong trade in an app whose whole point is capturing
-squares quickly. CI is the enforcement point; see [operations](06-operations.md).
+squares quickly. CI is the enforcement point; see [operations](06-operations.md). A sync that
+changed photos adds `validateImages` to the same list, checked against the files the commit is
+about to leave in the repo.
 
 An advisory nobody sees is not an advisory, and most pushes are automatic. So the warnings are kept
 in `LastSync` (`lastSyncFrom` in [`sync.ts`](../src/core/store/sync.ts)) beside the renumbering
@@ -169,6 +173,122 @@ button. Only the first `LAST_SYNC_ISSUE_LIMIT` (20) are stored, with the true co
 lives in `localStorage`, and a longer list is a job for `npm run validate-data`. They describe the
 whole merged dataset, not just the edits pushed, so a problem that was already in the repo shows up
 here as well.
+
+## Photos: file changes are derived, not queued
+
+An `image` field's value is a repo path ([data model](02-data-model.md#photos-a-cell-that-points-at-a-file)),
+and a replacement photo gets a new path. So from the queue's side a photo is just a field:
+
+```ts
+{ kind: 'save', table: 'squares', rowId: 'S012', values: { photo: 'data/images/squares/S012-a1b2c3d4e5f6.jpg' } }
+```
+
+Nothing in the queue says "upload this file" or "delete that one". Those are worked out in step 4,
+on every attempt, by `planImageFiles` ([`imagePlan.ts`](../src/core/store/imagePlan.ts)) from three
+sets:
+
+```
+before    the photo paths the tables pointed at in the fresh read
+after     the photo paths they point at once the queue is replayed
+existing  the files the repo holds at that commit
+
+add       in after, not in existing       → upload the bytes from this device
+delete    in before, not in after, in existing
+```
+
+This is the difference between recording an **intent** and recording its **effects**. The intent
+is "S012's photo is now this one". The effects - one file to add, perhaps one to remove - depend on
+the state of the repo at the moment of the commit, which the device did not know when the edit was
+made and may have been wrong about since. Computing them last, from the real state, means they
+cannot be out of date. It is the same reasoning as a declarative deploy: describe the state you
+want, and let a reconciler diff it against what exists, rather than replaying a script of steps
+that assumed a starting point.
+
+What that buys is that none of these needs a rule of its own - each is only a different pair of
+before and after sets:
+
+| What happened | Before → after | Commit |
+|---|---|---|
+| Photo added | ∅ → A | add A |
+| Photo replaced | A → B | add B, delete A |
+| Photo removed | A → ∅ | delete A |
+| Square deleted | A → ∅ | delete A |
+| Added, then removed before syncing | ∅ → ∅ | nothing, and no tree listing |
+| Delete undone before syncing | A → A | nothing |
+| New square renumbered at sync | ∅ → A under the new id | add A at the renamed path |
+| Another device replaced it first | B → C | add C, delete B (theirs) |
+| A sync killed after its commit, replayed | A → A | nothing |
+
+A queued "delete this file" operation would have needed handling in each row: withdrawn on undo,
+rewritten on renumbering, dropped if the file was already gone. See
+[ADR 0047](adr/0047-file-changes-are-derived-at-replay.md).
+
+**Only what this replay un-referenced is deleted.** A file under `images/` that no row pointed at
+to begin with is left alone and reported. It might be a mistake, or a file someone is about to
+point a row at; either way it is not a consequence of this device's edits.
+
+**The listing is skipped when it can be.** If before and after name the same paths
+(`sameImagePaths`), there is no file work, and the one extra request
+([storage](03-storage-layer.md#knowing-which-files-exist)) is not made.
+
+**A renumbered record's photo is renamed with it.** The path was named after the id the record had
+on the device. `renumberChanges` rewrites the id part of the path when the record moves, and keeps
+the token - which is the key the device files the bytes under, so nothing has to be moved to
+match.
+
+**A stale head re-uploads.** After a `StaleHeadError` the next attempt uploads its photo blobs
+again. A blob is addressed by its content, so the second upload creates nothing new; remembering
+shas between attempts would save a few requests on a rare path and add a way to build a tree on
+something that is not there.
+
+### The bytes live beside the log
+
+The queue holds the path. The JPEG is kept in a second IndexedDB database
+([`photos.ts`](../src/core/store/photos.ts)), one entry per photo, keyed by the path's token.
+
+Two reasons it is not simply a field on the queued change. The queue is one value, read whole and
+rewritten whole on every edit - right for a few kilobytes of operations, and a way to rewrite
+megabytes of JPEG in order to save a typo in a note. And putting bytes in the operation would make
+it a whole-file operation, which is the thing [ADR 0004](adr/0004-operation-log-not-file-snapshots.md)
+exists to rule out. See [ADR 0048](adr/0048-photo-bytes-are-kept-beside-the-queue.md).
+
+Two stores that must agree need an order of writes, and it is **bytes first, pointer second**:
+
+```
+1. putPhoto(path, bytes)     the photo store
+2. the form's value = path   and, on Save, the queue
+```
+
+A crash between the two leaves bytes nothing points at, which is harmless. The other order would
+leave a queued pointer with no bytes behind it, which blocks the next sync. When two writes cannot
+be made atomic, order them so the failure in between is the one you can clean up - and then clean
+it up:
+
+**The sweep.** At start-up, once the data is loaded, `sweepPhotos` deletes every stored photo that
+neither the read model nor any queued change points at (`referencedPhotoKeys`). This is a small
+**mark and sweep** collector, and it is the only thing that ever deletes from the store: a
+cancelled form, a discarded change and a deleted square all just walk away from their bytes.
+Per-path tidying would have to prove, each time, that nothing else still wanted them - an Undo
+could. Three guards: it does not run without a loaded snapshot (no data means no way to say what is
+wanted); a path anywhere in the queue is kept even if a later change replaced it; and anything
+stored since the page loaded is spared, because a photo in a form that is open and not yet saved
+is pointed at by nothing the sweep can see.
+
+### When the bytes are not there
+
+A queued edit can point at a photo this device no longer has: site data cleared, storage evicted,
+a browser that refused to store it and a tab since closed. Step 4 finds out when it asks for the
+bytes, and then there are two cases.
+
+*This queue introduced the path.* The sync stops with a `MissingPhotoError` before anything is
+committed, the whole queue stays as it was, and the message names the record to open. Committing
+the cell without the file would publish a broken pointer to every other device; dropping the edit
+would lose it without a word. Neither is this function's call to make. The cost is real: one lost
+photo holds up every other queued edit until it is retaken or removed.
+
+*The repo already pointed at it.* Someone committed a path with no file, by hand. That is not this
+device's doing and blocking on it would make every later sync fail, so the sync goes ahead and the
+problem is reported with the other warnings.
 
 ## Commit messages
 
@@ -189,7 +309,8 @@ load-bearing" above) with their field label and new value, `(blank)` standing in
 string so a deliberate clear reads as one rather than looking like the line was cut off. `id` is
 dropped from the list since it is already the row the line is addressing. Written for whoever reads
 the history later, which is you: `git log` alone answers "what actually happened to S041", no diff
-needed.
+needed. A photo reads as its file name (`Photo: S041-a1b2c3d4e5f6.jpg`), which is the file the same
+commit adds, or as `(removed)`.
 
 ## Queue collapsing
 
@@ -254,6 +375,11 @@ would put schema rules inside replay; see
 | Same square, same field, two devices | Later sync wins. Not detected. See below. |
 | Two devices add a record with the same new id | The later sync renumbers its record to the next free id, with its queued references, and the Sync screen lists the move |
 | Schema drops a table with queued edits | Those operations are skipped, stay queued, and are listed on the sync screen |
+| A queued photo's bytes are gone from the device | The sync stops before committing anything and names the record; the queue is untouched until the photo is retaken or removed |
+| Photo picked, form cancelled or tab killed | The bytes are stored and nothing points at them; a later start-up sweeps them |
+| Photo replaced on two devices | Later sync wins the cell, and removes the other device's file in the same commit |
+| A file under `images/` no row points at | Left alone by the app; reported on the sync screen when a sync touches photos, and failed by CI |
+| The repo has too many files to list in one request | A sync that changes photos stops with that message; other syncs are unaffected |
 | Browser storage unavailable | Queue works in memory only; a banner warns that edits will not survive a refresh |
 
 ### The known gap

@@ -69,6 +69,9 @@ export function searchText(
   for (const field of fields) {
     const value = row[field.key] ?? ''
     if (value === '') continue
+    // A photo's value is a file path: every one contains "images", the table's name and "jpg", so
+    // searching it would match every photographed row on words nobody typed about the row.
+    if (field.type === 'image') continue
     if (field.type === 'ref' && field.refTable) {
       parts.push(refLabel(resolve, field.refTable, value))
     } else if (field.type === 'reflist' && field.refTable) {

@@ -1,4 +1,5 @@
 import { nextId } from '../csv'
+import { parseImagePath, withRowId } from '../image'
 import type { CsvRow, CsvTable } from '../csv'
 import { joinList, splitList } from '../schema'
 import type { SchemaSet } from '../schema'
@@ -84,6 +85,11 @@ export function resolveIdClashes(
  * was quick-created alongside it follows the design to its new id. Rows already in the repo are not
  * touched; a reference there to `from` meant the record that genuinely holds that id.
  *
+ * The record's own photo follows too. Its path was named after the id it had on the device
+ * (`S120-<token>.jpg`), and left alone it would be committed as S121's photo under S120's name,
+ * beside the other device's S120. Only the id part is rewritten: the token stays, and the token is
+ * what the device files the bytes under, so nothing has to be moved to match.
+ *
  * Also used after a sync, on edits queued while the push was in flight, so they land on the record
  * they were made to rather than on the other device's.
  */
@@ -107,7 +113,14 @@ export function renumberChanges(
     const values = change.values ? { ...change.values } : undefined
 
     if (values) {
-      if (own) values[schema.idField] = own
+      if (own) {
+        values[schema.idField] = own
+        for (const field of schema.fields) {
+          const path = field.type === 'image' ? values[field.key] : undefined
+          // Only a path named for this record: a hand-typed one that happens to sit here is left be.
+          if (path && parseImagePath(path)?.rowId === change.rowId) values[field.key] = withRowId(path, own)
+        }
+      }
       for (const field of schema.fields) {
         const map = field.refTable ? byTable.get(field.refTable) : undefined
         const value = values[field.key]

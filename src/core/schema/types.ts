@@ -1,8 +1,9 @@
 /**
  * Field types the app knows how to render, validate and store.
  *
- * Adding a type is a one-entry change in `fieldTypes.tsx`. `image` is deliberately absent for now
- * but the registry shape is what makes adding it a feature rather than a refactor.
+ * Adding a type is an entry in `ui/fields.tsx` and a case in `validateValue`. `image` is the one
+ * type whose cell is not the whole value: the cell holds a repo path and the bytes are a file beside
+ * the CSVs, which is why it also has rules of its own in `core/image`.
  */
 export type FieldType =
   | 'id'
@@ -17,6 +18,7 @@ export type FieldType =
   | 'color'
   | 'colorlist'
   | 'url'
+  | 'image'
 
 export interface FieldDef {
   key: string

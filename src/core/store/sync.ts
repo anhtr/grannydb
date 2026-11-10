@@ -2,9 +2,12 @@ import { ensureColumns, serializeCsv } from '../csv'
 import type { CsvTable } from '../csv'
 import { schemaColumns, validateDataset } from '../schema'
 import type { Issue, SchemaSet } from '../schema'
-import { commitFiles, readFromApi, StaleHeadError } from '../github'
+import { commitFiles, listFiles, readFromApi, StaleHeadError } from '../github'
 import type { FileChange, RepoConfig, Snapshot } from '../github'
+import { imageRefs, validateImages } from '../image'
+import type { ImageRef } from '../image'
 import { projectPath, serializeProject, validateProject } from '../project'
+import { planImageFiles, sameImagePaths } from './imagePlan'
 import { applyChanges, applyProjectChanges } from './merge'
 import { commitMessage } from './message'
 import type { Change } from './queue'
@@ -90,12 +93,43 @@ export function toFile(table: CsvTable, schemas: SchemaSet, name: string): { pat
 }
 
 /**
+ * A queued edit points a row at a photo whose bytes this device no longer has - cleared site data,
+ * a browser that evicted storage, a backup restored without them.
+ *
+ * Not retried and not skipped. Committing the cell without the file would publish a broken pointer
+ * that every other device then reads; dropping the edit would lose it silently. So the sync stops,
+ * with the whole queue intact, and says which record to fix.
+ */
+export class MissingPhotoError extends Error {
+  readonly table: string
+  /** The id as this device knows the record - before any renumbering this sync would have done. */
+  readonly rowId: string
+
+  constructor(ref: ImageRef, rowId: string, schemas: SchemaSet) {
+    const noun = (schemas.tables[ref.table]?.labelSingular ?? ref.table).toLowerCase()
+    super(
+      `The photo for ${noun} ${rowId} is not on this device any more, so it cannot be uploaded. ` +
+        `Open ${rowId} and take the photo again or remove it, then sync.`,
+    )
+    this.name = 'MissingPhotoError'
+    this.table = ref.table
+    this.rowId = rowId
+  }
+}
+
+/** The id a record had in the queue, for a message about a row the sync has just renumbered. */
+function originalId(ref: ImageRef, renumbered: readonly Renumbering[]): string {
+  return renumbered.find((r) => r.table === ref.table && r.to === ref.rowId)?.from ?? ref.rowId
+}
+
+/**
  * Push the pending queue as a single commit.
  *
  * The loop is the interesting part. Each attempt:
  *   1. reads the repo *fresh*, pinned to a commit sha
  *   2. replays the queue onto that data
- *   3. writes the result, refusing to move the branch if it shifted meanwhile
+ *   3. works out which photo files the replayed data needs added and removed
+ *   4. writes the result, refusing to move the branch if it shifted meanwhile
  *
  * So a conflict is not an error state needing a merge UI — it is just a retry against newer data.
  * Edits made on a laptop, or by hand in the GitHub web editor, are picked up and preserved rather
@@ -105,7 +139,16 @@ export async function syncChanges(
   config: RepoConfig,
   token: string,
   changes: readonly Change[],
-  options: { maxAttempts?: number; signal?: AbortSignal } = {},
+  options: {
+    maxAttempts?: number
+    signal?: AbortSignal
+    /**
+     * The bytes this device holds for a photo path, or null. Passed in rather than imported so the
+     * sync stays a function of its arguments: the tests hand it a map, the app hands it
+     * `getPhoto`.
+     */
+    photos?: (path: string) => Promise<Uint8Array | null>
+  } = {},
 ): Promise<SyncResult> {
   if (changes.length === 0) {
     return { status: 'nothing-to-do', sha: '', paths: [], changeCount: 0, attempts: 0, issues: [], renumbered: [] }
@@ -156,6 +199,35 @@ export async function syncChanges(
 
     const issues = [...validateDataset(snapshot.schemas, merged), ...validateProject(project)]
 
+    // Photos. The queue only ever changed a cell; which files that means writing and removing is
+    // worked out here, against this attempt's read - see `planImageFiles`. Skipped, along with its
+    // one extra request, whenever the replay left the set of photos pointed at as it was.
+    const imagesBefore = imageRefs(snapshot.schemas, snapshot.tables)
+    const imagesAfter = imageRefs(snapshot.schemas, merged)
+    if (!sameImagePaths(imagesBefore, imagesAfter)) {
+      const existing = await listFiles(config, token, snapshot.commit, options.signal)
+      const plan = planImageFiles(imagesBefore, imagesAfter, existing)
+      const present = new Set(existing)
+      for (const { ref, introduced } of plan.adds) {
+        const bytes = (await options.photos?.(ref.path)) ?? null
+        if (bytes) {
+          files.push({ path: ref.path, content: bytes })
+          present.add(ref.path)
+        } else if (introduced) {
+          // The cell would be committed pointing at nothing. Stop before anything is written: the
+          // row and its photo go up together or not at all.
+          throw new MissingPhotoError(ref, originalId(ref, renumbered), snapshot.schemas)
+        }
+        // Not introduced: the repo already pointed at a file it does not have. Not ours to block
+        // on; `validateImages` reports it below.
+      }
+      for (const path of plan.deletes) {
+        files.push({ path, delete: true })
+        present.delete(path)
+      }
+      issues.push(...validateImages(snapshot.schemas, merged, present, config.dataDir))
+    }
+
     if (files.length === 0) {
       return {
         status: 'nothing-to-do',
@@ -188,7 +260,10 @@ export async function syncChanges(
       }
     } catch (error) {
       lastError = error
-      // Someone moved the branch. Loop round, re-read, replay onto the newer data.
+      // Someone moved the branch. Loop round, re-read, replay onto the newer data. Photos already
+      // uploaded are uploaded again: a blob is addressed by its content, so the second upload is
+      // the same object, and remembering shas across attempts would save little and add a way to
+      // build a tree on a blob that is no longer there.
       if (error instanceof StaleHeadError) continue
       throw error
     }

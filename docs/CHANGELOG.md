@@ -4,6 +4,55 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.63, photos: the storage half
+
+First of three changes for a photo per square (issue #8). This one is the part underneath: how a
+photo is stored, synced and checked. **Nothing new appears on screen yet** - no table has a photo
+field until the cropping editor and the display are in.
+
+**Data**
+- New field type **`image`**. The cell holds a repo path; the photo is a square JPEG of about
+  100 KB committed at that path, `{dataDir}/images/{table}/{rowId}-{token}.jpg`
+  ([data model](02-data-model.md#photos-a-cell-that-points-at-a-file),
+  [ADR 0045](adr/0045-photos-are-files-in-the-repo.md)).
+- A path is written once. Replacing a photo makes a new path, so a replacement is an ordinary
+  change to a cell ([ADR 0046](adr/0046-photo-paths-are-immutable.md)).
+- New rule in the data check, **one file, one row**: every photo cell points at a file that exists
+  in its table's folder, and every file under `images/` is the photo of exactly one row. CI also
+  fails a file there over 150 KB. The live data is unaffected - it has no `images/` folder and no
+  `image` field.
+
+**Sync**
+- A sync now adds and removes photo files in the same commit as the CSV. Which files is worked out
+  at sync time from what the tables pointed at before and after the queue is replayed; the queue
+  itself still holds only field edits ([ADR 0047](adr/0047-file-changes-are-derived-at-replay.md)).
+  Replacing a photo removes the old file, clearing it or deleting the record removes the file, and
+  a new record renumbered at sync takes its photo's path with it.
+- Photo bytes wait on the device in their own IndexedDB store, beside the queue rather than in it,
+  and are written before the edit that points at them
+  ([ADR 0048](adr/0048-photo-bytes-are-kept-beside-the-queue.md)). Bytes nothing points at any more
+  are swept at start-up.
+- If a queued photo's bytes are no longer on the device, the sync stops before committing and names
+  the record, rather than commit a pointer to a file that is not there.
+- A sync that changes photos makes one extra request, to list the repo's files. Other syncs make
+  the same requests as before.
+
+**Under the hood**
+- `commitFiles` can delete a file (`{ path, delete: true }`) and uploads blobs at most four at a
+  time. `listFiles` (`core/github/tree.ts`) lists the repo at a commit.
+- New `core/image/` (paths, the file check, the search for an encoding under the size budget) and
+  `ui/photo/` (decode, encode, the field's control). The control is a plain one for now: choose a
+  file, centre-cropped to a square. Every picture is re-encoded through a canvas, which drops EXIF
+  and GPS data.
+- The backup is **format version 2**: it gains `photos`, the bytes of photos not yet synced
+  ([operations](06-operations.md#backups)).
+- The content security policy's `img-src` gains `blob:`, for showing a photo from bytes the page
+  holds.
+- An `image` field is left out of bulk edit and of search. A new record's photo path is renamed to
+  the id the record is actually given on save.
+- `buildBundle` takes the folder to look in and returns the issues it found, so the check can be
+  tested against a repo built in a temp folder.
+
 ## 2026-12-14 - v0.1.62, an error message instead of a blank page
 
 **App**

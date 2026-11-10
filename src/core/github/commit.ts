@@ -4,17 +4,53 @@ import { toBase64 } from './base64'
 import type { RepoConfig } from './config'
 
 /**
- * One file in a commit. `content` accepts bytes as well as text so that adding photos later needs
- * no change here.
+ * One file in a commit: written, or removed.
+ *
+ * `content` takes bytes as well as text, which is how a photo travels. A delete names a path and
+ * nothing else; it must exist in the base commit, because GitHub rejects a tree that removes what
+ * is not there.
  */
-export interface FileChange {
+export type FileChange = FileWrite | FileDelete
+
+export interface FileWrite {
   path: string
   content: string | Uint8Array
 }
 
+export interface FileDelete {
+  path: string
+  delete: true
+}
+
+function isDelete(file: FileChange): file is FileDelete {
+  return 'delete' in file
+}
+
+/**
+ * How many blobs are uploaded at once. Text files never came close to mattering - a sync writes two
+ * or three - but a batch of photos taken offline can be dozens, and GitHub's secondary rate limit
+ * is about bursts of content-creating requests, not the hourly total. A handful in flight keeps a
+ * big sync quick without looking like abuse.
+ */
+const UPLOAD_CONCURRENCY = 4
+
+/** `Promise.all` over `items`, with at most `limit` running; results in input order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await run(items[index])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
 export interface CommitResult {
   sha: string
-  /** Files actually written. Empty when nothing differed from the base commit. */
+  /** Files written or removed. Empty when nothing differed from the base commit. */
   paths: string[]
 }
 
@@ -57,6 +93,10 @@ export async function getHeadSha(
  *
  * The final ref update is a compare-and-swap: GitHub rejects a non-fast-forward with 422, which is
  * exactly the optimistic-concurrency check we want.
+ *
+ * A removal is a tree entry with a null sha. It rides in the same tree as the writes, so "the cell
+ * was cleared" and "the file is gone" are one commit - there is no state of the repo in which a row
+ * points at a photo that has been deleted, or a deleted row's photo is still there.
  */
 export async function commitFiles(
   config: RepoConfig,
@@ -80,9 +120,11 @@ export async function commitFiles(
     { token, signal },
   )
 
-  // 3. Upload contents as blobs.
-  const blobs = await Promise.all(
-    files.map(async (file) => {
+  // 3. Upload contents as blobs. Deletes have nothing to upload.
+  const blobs = await mapLimit(
+    files.filter((file): file is FileWrite => !isDelete(file)),
+    UPLOAD_CONCURRENCY,
+    async (file) => {
       const blob = await apiJson<{ sha: string }>(`${base}/git/blobs`, {
         token,
         signal,
@@ -90,17 +132,18 @@ export async function commitFiles(
         body: { content: toBase64(file.content), encoding: 'base64' },
       })
       return { path: file.path, sha: blob.sha }
-    }),
+    },
   )
 
   // 4. A new tree layered over the base tree, so untouched files carry across untouched.
+  const entry = (path: string, sha: string | null) => ({ path, mode: '100644', type: 'blob', sha })
   const tree = await apiJson<{ sha: string }>(`${base}/git/trees`, {
     token,
     signal,
     method: 'POST',
     body: {
       base_tree: baseCommitObj.tree.sha,
-      tree: blobs.map((b) => ({ path: b.path, mode: '100644', type: 'blob', sha: b.sha })),
+      tree: [...blobs.map((b) => entry(b.path, b.sha)), ...files.filter(isDelete).map((f) => entry(f.path, null))],
     },
   })
 

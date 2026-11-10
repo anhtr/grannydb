@@ -65,7 +65,7 @@ describe('buildBackup', () => {
     expect(backup.pendingChanges).toHaveLength(1)
     expect(backup.pendingChanges[0]).toMatchObject({ table: 'squares', rowId: 'S001', values: { notes: 'edited offline' } })
     expect(backup.format).toBe('grannydb-backup')
-    expect(backup.formatVersion).toBe(1)
+    expect(backup.formatVersion).toBe(2)
     expect(backup.exportedAt).toBe('2026-11-10T19:04:11.000Z')
     expect(backup.source).toEqual({
       owner: DEFAULT_CONFIG.owner,

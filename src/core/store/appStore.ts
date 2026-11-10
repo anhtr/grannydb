@@ -38,6 +38,7 @@ import { autoSyncBlocker, autoSyncDelay, isWorthReporting } from './autoSync'
 import type { AutoSyncTrigger } from './autoSync'
 import { foregroundRefreshBlocker } from './refresh'
 import { requestPersistence, storagePersistence } from './persistence'
+import { getPhoto, referencedPhotoKeys, sweepPhotos } from './photos'
 import type { StoragePersistence } from './persistence'
 
 /**
@@ -146,8 +147,20 @@ class AppStore {
     })
     void storagePersistence().then((storage) => this.set({ storage }))
     await this.reload()
+    this.sweepPhotos()
     // Edits left from a session that ended offline go up as soon as the app is open again.
     this.autoSync('start')
+  }
+
+  /**
+   * Drop stored photo bytes nothing points at any more (see `sweepPhotos` in `photos.ts`). Once per
+   * start, after the data is in: without data there is nothing to say what is still wanted, in
+   * which case nothing is swept. Once is enough - what one session leaves behind, the next collects.
+   */
+  private sweepPhotos(): void {
+    const { snapshot, data, changes } = this.state
+    if (!snapshot) return
+    void sweepPhotos(referencedPhotoKeys(snapshot.schemas, data, changes))
   }
 
   /**
@@ -459,7 +472,7 @@ class AppStore {
 
     this.set({ syncing: true, syncError: null })
     try {
-      const result = await syncChanges(config, token, changes)
+      const result = await syncChanges(config, token, changes, { photos: getPhoto })
 
       // Only drop the changes we actually sent. Anything queued while the request was in flight
       // stays put rather than being silently thrown away.

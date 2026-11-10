@@ -13,13 +13,16 @@
  * Deliberately imports the *same* modules the browser uses, so the rules cannot drift between what
  * CI enforces and what the app believes.
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseCsv } from '../src/core/csv/parse'
 import type { CsvTable } from '../src/core/csv/types'
 import { buildSchemaSet } from '../src/core/schema/load'
 import { validateDataset } from '../src/core/schema/validate'
+import type { Issue } from '../src/core/schema/validate'
+import { IMAGE_MAX_BYTES, imageRoot } from '../src/core/image/paths'
+import { validateImages } from '../src/core/image/validate'
 import { parseProject, projectPath, validateProject } from '../src/core/project'
 import type { ProjectDoc } from '../src/core/project'
 import { existsSync } from 'node:fs'
@@ -36,17 +39,56 @@ export interface DataBundle {
   project: ProjectDoc
 }
 
-function readRepoFile(path: string): string {
-  return readFileSync(join(repoRoot, path), 'utf8')
+function readFile(root: string, path: string): string {
+  return readFileSync(join(root, path), 'utf8')
 }
 
-export function buildBundle(dataDir: string = DATA_DIR): { bundle: DataBundle; issueCount: number } {
-  const manifest = JSON.parse(readRepoFile(`${dataDir}/schema/tables.json`)) as { tables?: string[] }
+/** Every file under a repo folder, as repo paths with forward slashes. A folder that is not there is empty. */
+function listFiles(root: string, dir: string): string[] {
+  if (!existsSync(join(root, dir))) return []
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? listFiles(root, `${dir}/${entry.name}`) : [`${dir}/${entry.name}`],
+  )
+}
+
+/**
+ * The photo half of the contract: the one-to-one rule between cells and files (`validateImages`,
+ * the same function the app runs after a sync), plus a size limit only the disk can answer. The
+ * limit is what keeps a camera original - megabytes, with a location inside it - from being
+ * committed by hand into a history that never forgets it.
+ */
+function validateImageFiles(
+  schemaSet: ReturnType<typeof buildSchemaSet>,
+  tables: Record<string, CsvTable>,
+  dataDir: string,
+  root: string,
+): Issue[] {
+  const files = listFiles(root, imageRoot(dataDir))
+  const issues = validateImages(schemaSet, tables, files, dataDir)
+  for (const path of files) {
+    const { size } = statSync(join(root, path))
+    if (size > IMAGE_MAX_BYTES) {
+      issues.push({
+        table: 'images',
+        rowId: '',
+        message: `${path} is ${Math.round(size / 1000)} KB; a photo must be under ${IMAGE_MAX_BYTES / 1000} KB`,
+      })
+    }
+  }
+  return issues
+}
+
+/** `root` is where `dataDir` is looked for: the repo, except in a test that builds one elsewhere. */
+export function buildBundle(
+  dataDir: string = DATA_DIR,
+  root: string = repoRoot,
+): { bundle: DataBundle; issueCount: number; issues: Issue[] } {
+  const manifest = JSON.parse(readFile(root, `${dataDir}/schema/tables.json`)) as { tables?: string[] }
   const names = manifest.tables ?? []
 
   const schemas: Record<string, unknown> = {}
   for (const name of names) {
-    schemas[name] = JSON.parse(readRepoFile(`${dataDir}/schema/${name}.json`))
+    schemas[name] = JSON.parse(readFile(root, `${dataDir}/schema/${name}.json`))
   }
 
   const schemaSet = buildSchemaSet(manifest, schemas)
@@ -55,13 +97,17 @@ export function buildBundle(dataDir: string = DATA_DIR): { bundle: DataBundle; i
   for (const name of schemaSet.order) {
     const schema = schemaSet.tables[name]
     if (!schema) continue
-    tables[name] = parseCsv(readRepoFile(schema.file))
+    tables[name] = parseCsv(readFile(root, schema.file))
   }
 
   // Optional, as in the app's read path: no file reads as an empty project.
-  const project = existsSync(join(repoRoot, projectPath(dataDir))) ? parseProject(readRepoFile(projectPath(dataDir))) : {}
+  const project = existsSync(join(root, projectPath(dataDir))) ? parseProject(readFile(root, projectPath(dataDir))) : {}
 
-  const issues = [...validateDataset(schemaSet, tables), ...validateProject(project)]
+  const issues = [
+    ...validateDataset(schemaSet, tables),
+    ...validateProject(project),
+    ...validateImageFiles(schemaSet, tables, dataDir, root),
+  ]
   for (const issue of issues) {
     const where = issue.field ? `${issue.table}.${issue.field}` : issue.table
     console.error(`  ${where} [${issue.rowId}]: ${issue.message}`)
@@ -77,7 +123,7 @@ export function buildBundle(dataDir: string = DATA_DIR): { bundle: DataBundle; i
     project,
   }
 
-  return { bundle, issueCount: issues.length }
+  return { bundle, issueCount: issues.length, issues }
 }
 
 export function writeBundle(outDir: string): DataBundle {

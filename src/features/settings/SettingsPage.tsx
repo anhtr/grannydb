@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { appStore, AUTO_SYNC_IDLE_MS, buildBackup, tableCsv } from '../../core/store'
+import { appStore, AUTO_SYNC_IDLE_MS, buildBackup, getPhoto, pendingPhotoPaths, tableCsv } from '../../core/store'
 import { commitUrl, DEFAULT_CONFIG, fileUrl, repoUrl } from '../../core/github'
 import type { ConnectionCheck, RepoConfig } from '../../core/github'
 import { deviceTimeZone } from '../../core/date'
@@ -468,7 +468,13 @@ function ExportPanel() {
   if (!snapshot) return null
   const pending = changes.length
 
-  const onBackup = () => {
+  const onBackup = async () => {
+    // Unsynced photos are the one thing here that is not already in the store's state.
+    const photos: Record<string, Uint8Array> = {}
+    for (const path of pendingPhotoPaths(snapshot.schemas, changes)) {
+      const bytes = await getPhoto(path)
+      if (bytes) photos[path] = bytes
+    }
     const backup = buildBackup({
       config,
       commit: snapshot.commit,
@@ -476,6 +482,7 @@ function ExportPanel() {
       data: state.data,
       project: state.project,
       changes,
+      photos,
       exportedAt: new Date(),
     })
     const name = `${config.repo}-backup-${stamp}.json`
@@ -498,7 +505,7 @@ function ExportPanel() {
         file holding every table and the project settings; the CSVs open in a spreadsheet.
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button onClick={onBackup}>Download backup</Button>
+        <Button onClick={() => void onBackup()}>Download backup</Button>
         {snapshot.schemas.order.map((table) => (
           <Button key={table} variant="ghost" onClick={() => onTable(table)}>
             {table}.csv

@@ -112,7 +112,7 @@ So we build the commit by hand instead. See
 ```
 1. GET  /git/ref/heads/{branch}       → head sha; abort if it moved since we read
 2. GET  /git/commits/{baseCommit}     → its tree sha
-3. POST /git/blobs         (per file) → blob shas        [content]
+3. POST /git/blobs   (per file written) → blob shas      [content]
 4. POST /git/trees                    → new tree, layered over base_tree
 5. POST /git/commits                  → commit object, parent = baseCommit
 6. PATCH /git/refs/heads/{branch}     → move the branch  [compare-and-swap]
@@ -139,10 +139,48 @@ that cannot race.
 What happens next is the interesting part, and it lives in the [sync engine](04-sync-engine.md): a
 conflict is not an error, it is a signal to re-read and replay.
 
-### Binary is already supported
+### Bytes, and files that go away
 
-`FileChange.content` accepts `string | Uint8Array`, and `toBase64` handles both. Photos need no
-change to this layer — only a new field type and an image-resizing step.
+A commit used to be "write these text files". Photos made it "write these files, some of them
+binary, and remove those", and the three changes that took are all in `commitFiles`.
+
+**Bytes.** `FileWrite.content` is `string | Uint8Array` and `toBase64` handles both, so a JPEG is a
+blob like any other. This part was built in from the start and needed nothing.
+
+**Deletes.** A `FileChange` is either a write or `{ path, delete: true }`. A delete uploads nothing
+in step 3; in step 4 it is a tree entry whose `sha` is `null`, which tells git "the base tree's
+entry at this path is not in the new tree". Because it is an entry in the *same tree* as the
+writes, clearing a square's photo cell and removing the photo's file are one commit. There is no
+state of the repo in which a row points at a file that is gone, or a deleted row's photo lingers -
+the same argument that ruled out `PUT /contents` for two CSVs, applied to a CSV and a file.
+GitHub rejects a tree that removes a path the base does not have, so a delete is only ever sent
+for a file known to be there.
+
+**Bounded uploads.** Step 3 used to be a plain `Promise.all`, fine for two or three CSVs. A batch
+of photos taken offline can be dozens of blobs, and GitHub's *secondary* rate limit is about bursts
+of content-creating requests, not the hourly total. Blobs now go up at most four at a time
+(`UPLOAD_CONCURRENCY`). It is a small **backpressure** rule: the limit that matters is the other
+side's tolerance for a burst, not how many requests the browser could open.
+
+### Knowing which files exist
+
+To know that a file is "known to be there", and that a photo still needs uploading, the sync has
+to ask what the repo holds. [`listFiles`](../src/core/github/tree.ts) does it in one request:
+
+```
+GET /git/trees/{commit}?recursive=1   → every path in the repo at that commit
+```
+
+Two details. It is asked for **at the pinned commit**, like every other read, so the list
+describes exactly the tree the new commit will be layered over - asking for the branch instead
+would reopen the gap that pinning closed. And the response carries a `truncated` flag for repos
+past 100,000 entries; a truncated answer is treated as an **error**, not a shorter list, because
+the caller reads "not in the list" as "not in the repo" and would upload and delete on that basis.
+A partial answer that looks like a complete one is the worst kind. (The contents API can list a
+folder too, but stops at 1,000 entries and does not say when it has.)
+
+The request is only made by a sync whose replay changed which photos the tables point at. Editing
+a note costs what it always did.
 
 ## Errors worth distinguishing
 
@@ -176,3 +214,6 @@ Worth being honest about the limits of "GitHub as a database":
 - **No indexes.** Every query is a linear scan in memory. At this scale, faster than maintaining one.
 - **No server-side validation.** Anyone with push access can commit a broken CSV. CI catches it
   after the fact rather than refusing the write; see [operations](06-operations.md).
+- **No reclaiming space.** A deleted or replaced photo leaves the tree and stays in the history. A
+  database vacuums; a git repo, short of rewriting history, only grows. See
+  [ADR 0045](adr/0045-photos-are-files-in-the-repo.md).

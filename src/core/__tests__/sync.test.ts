@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LAST_SYNC_ISSUE_LIMIT, lastSyncFrom, syncChanges } from '../store/sync'
+import { LAST_SYNC_ISSUE_LIMIT, lastSyncFrom, MissingPhotoError, syncChanges } from '../store/sync'
 import type { SyncResult } from '../store/sync'
+import { photoKey } from '../image'
 import { projectChange } from '../store/queue'
 import type { RowChange } from '../store/queue'
 import { readFromApi } from '../github/read'
@@ -49,21 +50,35 @@ const SCHEMAS = {
   }),
 }
 
+interface FakeTree {
+  files: Record<string, string>
+  bytes: Record<string, Uint8Array>
+  deleted: string[]
+}
+
+type FakeCommit = FakeTree & { message: string }
+
 /** A fake GitHub holding one branch, enough to satisfy the read and commit sequence. */
 class FakeGitHub {
   head = 'commit-aaa'
   files: Record<string, string> = { ...SCHEMAS }
-  /** Committed writes, in order: [{ message, files }]. */
-  commits: { message: string; files: Record<string, string> }[] = []
+  /** The same files as the bytes that were uploaded, for the ones text would not round-trip. */
+  bytes: Record<string, Uint8Array> = {}
+  /** Committed writes, in order: [{ message, files, deleted }]. */
+  commits: FakeCommit[] = []
+  /** Every request made, as "METHOD /path", so a test can say what was *not* asked for. */
+  requests: string[] = []
+  /** Makes the tree listing claim it was cut short. */
+  truncated = false
   /**
    * Fires before every ref update, simulating another device landing a commit in that window.
    * Fires on each attempt; a one-shot test clears it from inside the callback.
    */
   onBeforeRefUpdate: (() => void) | null = null
 
-  private pendingBlobs = new Map<string, string>()
-  private pendingTrees = new Map<string, Record<string, string>>()
-  private pendingCommits = new Map<string, { message: string; files: Record<string, string> }>()
+  private pendingBlobs = new Map<string, Buffer>()
+  private pendingTrees = new Map<string, FakeTree>()
+  private pendingCommits = new Map<string, FakeCommit>()
   private counter = 0
 
   private id(prefix: string): string {
@@ -78,6 +93,7 @@ class FakeGitHub {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     const json = (data: unknown, status = 200) =>
       new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+    this.requests.push(`${method} ${path}`)
 
     if (method === 'GET' && path.endsWith('/git/ref/heads/main')) {
       return json({ object: { sha: this.head } })
@@ -90,32 +106,48 @@ class FakeGitHub {
       return new Response(content, { status: 200 })
     }
 
+    if (method === 'GET' && path.includes('/git/trees/')) {
+      return json({
+        tree: [
+          { path: 'data', type: 'tree' },
+          ...Object.keys(this.files).map((filePath) => ({ path: filePath, type: 'blob' })),
+        ],
+        truncated: this.truncated,
+      })
+    }
+
     if (method === 'GET' && path.includes('/git/commits/')) {
       return json({ tree: { sha: `tree-of-${path.split('/').pop()}` } })
     }
 
     if (method === 'POST' && path.endsWith('/git/blobs')) {
       const sha = this.id('blob')
-      this.pendingBlobs.set(sha, Buffer.from(body.content, 'base64').toString('utf8'))
+      this.pendingBlobs.set(sha, Buffer.from(body.content, 'base64'))
       return json({ sha })
     }
 
     if (method === 'POST' && path.endsWith('/git/trees')) {
       const sha = this.id('tree')
-      const entries: Record<string, string> = {}
+      const tree: FakeTree = { files: {}, bytes: {}, deleted: [] }
       for (const entry of body.tree) {
-        entries[entry.path] = this.pendingBlobs.get(entry.sha) ?? ''
+        if (entry.sha === null) {
+          // As GitHub does: a tree cannot remove what its base does not have.
+          if (!(entry.path in this.files)) return json({ message: 'GitRPC::BadObjectState' }, 422)
+          tree.deleted.push(entry.path)
+          continue
+        }
+        const blob = this.pendingBlobs.get(entry.sha) ?? Buffer.alloc(0)
+        tree.files[entry.path] = blob.toString('utf8')
+        tree.bytes[entry.path] = new Uint8Array(blob)
       }
-      this.pendingTrees.set(sha, entries)
+      this.pendingTrees.set(sha, tree)
       return json({ sha })
     }
 
     if (method === 'POST' && path.endsWith('/git/commits')) {
       const sha = this.id('commit')
-      this.pendingCommits.set(sha, {
-        message: body.message,
-        files: this.pendingTrees.get(body.tree) ?? {},
-      })
+      const tree = this.pendingTrees.get(body.tree) ?? { files: {}, bytes: {}, deleted: [] }
+      this.pendingCommits.set(sha, { message: body.message, ...tree })
       return json({ sha })
     }
 
@@ -132,6 +164,11 @@ class FakeGitHub {
 
       this.commits.push(commit)
       Object.assign(this.files, commit.files)
+      Object.assign(this.bytes, commit.bytes)
+      for (const gone of commit.deleted) {
+        delete this.files[gone]
+        delete this.bytes[gone]
+      }
       this.head = body.sha
       return json({ ref: 'refs/heads/main', object: { sha: body.sha } })
     }
@@ -424,6 +461,244 @@ describe('syncChanges with project.json', () => {
     expect(result.attempts).toBe(2)
     // The laptop's target survives; only the key this device changed is rewritten.
     expect(JSON.parse(gh.files['data/project.json'])).toEqual({ start_date: '2026-07-03', target_squares: 500 })
+  })
+})
+
+/**
+ * A photo is a cell and a file. The queue only ever holds the cell; these check that the file half
+ * - what to upload, what to remove - comes out right when it is worked out at replay time.
+ */
+describe('syncChanges with photos', () => {
+  const OLD = 'data/images/squares/S001-000000000001.jpg'
+  const NEW = 'data/images/squares/S001-000000000002.jpg'
+  const HEADER = 'id,notes,position,photo'
+
+  // How a JPEG starts, and none of it survives being handled as text on the way.
+  const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, n, 0x80, 0xfe])
+
+  /** The device's photo store: keyed by token, as the real one is. */
+  let device: Map<string, Uint8Array>
+  const photos = async (path: string) => device.get(photoKey(path)) ?? null
+  const keep = (path: string, bytes: Uint8Array) => device.set(photoKey(path), bytes)
+
+  const setPhoto = (rowId: string, photo: string, extra: Partial<RowChange> = {}) =>
+    change({ table: 'squares', rowId, op: 'upsert', values: { photo }, ...extra })
+  const listedTheTree = () => gh.requests.some((r) => r.startsWith('GET') && r.includes('/git/trees/'))
+
+  beforeEach(() => {
+    device = new Map()
+    const squares = JSON.parse(SCHEMAS['data/schema/squares.json'])
+    squares.fields.push({ key: 'photo', label: 'Photo', type: 'image' })
+    gh.files['data/schema/squares.json'] = JSON.stringify(squares)
+    gh.setSquares(`${HEADER}\nS001,first,,\nS002,second,,\n`)
+  })
+
+  /** The repo as an earlier sync left it: S001 with a photo. */
+  function withPhotoInRepo(path = OLD) {
+    gh.files[path] = 'already there'
+    gh.setSquares(`${HEADER}\nS001,first,,${path}\nS002,second,,\n`)
+  }
+
+  it('commits the photo and the cell that points at it together', async () => {
+    keep(NEW, jpeg(1))
+
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(result.status).toBe('committed')
+    expect(gh.commits).toHaveLength(1)
+    expect(Object.keys(gh.commits[0].files).sort()).toEqual([NEW, 'data/squares.csv'])
+    expect(gh.bytes[NEW]).toEqual(jpeg(1))
+    expect(gh.squares()).toBe(`${HEADER}\nS001,first,,${NEW}\nS002,second,,\n`)
+    expect(result.paths.sort()).toEqual([NEW, 'data/squares.csv'])
+    expect(result.issues).toEqual([])
+  })
+
+  it('removes the old file in the commit that adds its replacement', async () => {
+    withPhotoInRepo()
+    keep(NEW, jpeg(2))
+
+    await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(gh.commits).toHaveLength(1)
+    expect(gh.commits[0].deleted).toEqual([OLD])
+    expect(gh.files[OLD]).toBeUndefined()
+    expect(gh.bytes[NEW]).toEqual(jpeg(2))
+  })
+
+  it('removes the file when the cell is cleared', async () => {
+    withPhotoInRepo()
+
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', '')], { photos })
+
+    expect(gh.commits[0].deleted).toEqual([OLD])
+    expect(Object.keys(gh.commits[0].files)).toEqual(['data/squares.csv'])
+    expect(result.issues).toEqual([])
+  })
+
+  it('removes the photo of a deleted record', async () => {
+    withPhotoInRepo()
+
+    await syncChanges(config, 'tok', [change({ table: 'squares', rowId: 'S001', op: 'delete' })], { photos })
+
+    expect(gh.commits[0].deleted).toEqual([OLD])
+    expect(gh.squares()).toBe(`${HEADER}\nS002,second,,\n`)
+  })
+
+  it('refuses to commit a cell whose photo this device no longer has', async () => {
+    const pending = syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    await expect(pending).rejects.toBeInstanceOf(MissingPhotoError)
+    await expect(pending).rejects.toThrow(/square S001/)
+    // Stopped before anything was written, not part-way through.
+    expect(gh.requests.filter((r) => r.startsWith('POST'))).toEqual([])
+    expect(gh.commits).toHaveLength(0)
+  })
+
+  it('needs no bytes, and makes no commit, for a photo taken and removed again before syncing', async () => {
+    const result = await syncChanges(
+      config,
+      'tok',
+      [setPhoto('S001', NEW, { ts: 1 }), setPhoto('S001', '', { ts: 2 })],
+      { photos },
+    )
+
+    expect(result.status).toBe('nothing-to-do')
+    expect(listedTheTree()).toBe(false)
+  })
+
+  it('renames the photo of a new record that had to take another id', async () => {
+    gh.setSquares(`${HEADER}\nS001,first,,\nS002,second,,\nS003,from laptop,,\n`)
+    const mine = 'data/images/squares/S003-00000000000a.jpg'
+    const renamed = 'data/images/squares/S004-00000000000a.jpg'
+    keep(mine, jpeg(3))
+
+    const result = await syncChanges(
+      config,
+      'tok',
+      [change({ table: 'squares', rowId: 'S003', op: 'upsert', create: true, values: { id: 'S003', photo: mine } })],
+      { photos },
+    )
+
+    expect(result.renumbered).toEqual([{ table: 'squares', from: 'S003', to: 'S004' }])
+    expect(gh.squares()).toContain(`S004,,,${renamed}`)
+    // The bytes were found under the old name's token; nothing on the device had to move.
+    expect(gh.bytes[renamed]).toEqual(jpeg(3))
+    expect(gh.files[mine]).toBeUndefined()
+    expect(result.issues).toEqual([])
+  })
+
+  it('names a renumbered record by the id this device knows it as when its photo is missing', async () => {
+    gh.setSquares(`${HEADER}\nS001,first,,\nS002,second,,\nS003,from laptop,,\n`)
+    const mine = 'data/images/squares/S003-00000000000a.jpg'
+
+    const pending = syncChanges(
+      config,
+      'tok',
+      [change({ table: 'squares', rowId: 'S003', op: 'upsert', create: true, values: { id: 'S003', photo: mine } })],
+      { photos },
+    )
+
+    await expect(pending).rejects.toThrow(/square S003/)
+  })
+
+  it('uploads the photo again on the retry when the branch moves mid-sync', async () => {
+    keep(NEW, jpeg(4))
+    gh.onBeforeRefUpdate = () => {
+      gh.setSquares(`${HEADER}\nS001,first,,\nS002,from laptop,,\n`)
+      gh.head = 'commit-from-laptop'
+      gh.onBeforeRefUpdate = null
+    }
+
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(result.attempts).toBe(2)
+    expect(gh.commits).toHaveLength(1)
+    expect(gh.bytes[NEW]).toEqual(jpeg(4))
+    expect(gh.squares()).toBe(`${HEADER}\nS001,first,,${NEW}\nS002,from laptop,,\n`)
+  })
+
+  /**
+   * Two devices replace the same photo. Nobody queued "delete OLD": each worked out what to remove
+   * from the repo it found, so the second to arrive removes the first one's file, not a file that
+   * is no longer there.
+   */
+  it('removes the other device’s replacement, not the original, when both replaced one photo', async () => {
+    withPhotoInRepo()
+    const theirs = 'data/images/squares/S001-0000000000ff.jpg'
+    keep(NEW, jpeg(5))
+    gh.onBeforeRefUpdate = () => {
+      delete gh.files[OLD]
+      gh.files[theirs] = 'from laptop'
+      gh.setSquares(`${HEADER}\nS001,first,,${theirs}\nS002,second,,\n`)
+      gh.head = 'commit-from-laptop'
+      gh.onBeforeRefUpdate = null
+    }
+
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(result.attempts).toBe(2)
+    expect(gh.commits[0].deleted).toEqual([theirs])
+    expect(Object.keys(gh.files).filter((path) => path.startsWith('data/images/'))).toEqual([NEW])
+    expect(result.issues).toEqual([])
+  })
+
+  it('commits nothing when its photo is already there, pushed by a sync that never trimmed the queue', async () => {
+    withPhotoInRepo(NEW)
+
+    // No bytes on the device either: a replay that changes nothing must not need them.
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(result.status).toBe('nothing-to-do')
+    expect(listedTheTree()).toBe(false)
+  })
+
+  it('does not list the repo for an edit that leaves the photos as they were', async () => {
+    withPhotoInRepo()
+
+    const result = await syncChanges(
+      config,
+      'tok',
+      [change({ table: 'squares', rowId: 'S001', op: 'upsert', values: { notes: 'edited' } })],
+      { photos },
+    )
+
+    expect(result.status).toBe('committed')
+    expect(listedTheTree()).toBe(false)
+  })
+
+  it('reports, but does not block on, a pointer that was already broken in the repo', async () => {
+    const broken = 'data/images/squares/S002-00000000000b.jpg'
+    gh.setSquares(`${HEADER}\nS001,first,,\nS002,second,,${broken}\n`)
+    keep(NEW, jpeg(6))
+
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(result.status).toBe('committed')
+    expect(result.issues).toEqual([
+      { table: 'squares', rowId: 'S002', field: 'photo', message: expect.stringContaining('not in the repo') },
+    ])
+  })
+
+  it('leaves a file no row pointed at alone, and says so', async () => {
+    const stray = 'data/images/squares/S009-00000000000c.jpg'
+    gh.files[stray] = 'left behind'
+    keep(NEW, jpeg(7))
+
+    const result = await syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })
+
+    expect(gh.commits[0].deleted).toEqual([])
+    expect(gh.files[stray]).toBe('left behind')
+    expect(result.issues).toEqual([
+      { table: 'squares', rowId: '', message: expect.stringContaining('not the photo of any row') },
+    ])
+  })
+
+  it('stops rather than act on a file list GitHub cut short', async () => {
+    keep(NEW, jpeg(8))
+    gh.truncated = true
+
+    await expect(syncChanges(config, 'tok', [setPhoto('S001', NEW)], { photos })).rejects.toThrow(/too many files/)
+    expect(gh.commits).toHaveLength(0)
   })
 })
 

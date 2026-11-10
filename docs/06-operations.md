@@ -120,11 +120,29 @@ So enforcement lives at the pipeline boundary. `validateDataset` checks:
 - **`ref` and `reflist` values point at rows that exist** — referential integrity, which CSV has no
   concept of
 
+And, for tables with an `image` field, two things that cannot be read off the CSVs, so the script
+walks `{dataDir}/images/` on disk as well (`validateImageFiles` in
+[`scripts/build-data.ts`](../scripts/build-data.ts)):
+
+- **every photo cell points at a file that exists, and every file under `images/` is the photo of
+  exactly one row** - `validateImages`, the
+  [one-file-one-row rule](02-data-model.md#one-file-one-row)
+- **no file there is over 150 KB** (`IMAGE_MAX_BYTES`). The app aims for 100 KB; the limit is for
+  files added by hand, and what it is really guarding against is a camera original - several
+  megabytes with a GPS position inside - going into a public history that cannot forget it
+
 A failure fails the build, names the table, row id and field, and nothing deploys.
 
 The same function runs in the browser before a sync, where it is *advisory* — issues are listed on
 the sync screen but do not block the commit. Losing your work because a reference looks odd would be
 the wrong trade in an app for capturing squares quickly. CI is the gate; the app is the warning.
+
+`validateImages` runs in the browser too, with one difference in where its second input comes
+from. CI reads the disk. The app has no disk, so it uses the repo's file listing with the sync's
+own adds and deletes applied - the tree the commit is about to produce - and only when a sync
+changes photos, since that is the only time it has the listing. One thing the app will not treat as
+advisory is its *own* edit pointing at a photo it cannot upload: that stops the sync
+([sync engine](04-sync-engine.md#when-the-bytes-are-not-there)). The size limit is CI's alone.
 
 Running one function in both places is the point. If validation were reimplemented in the pipeline,
 the two would drift and the app would start believing things CI rejects.
@@ -231,10 +249,20 @@ settings, cannot push workflows.
 - **A CSP in [`index.html`](../index.html)** restricting `connect-src` to `api.github.com` and
   `raw.githubusercontent.com`, `script-src` (and `worker-src`, `manifest-src`) to `'self'`, with
   `base-uri 'none'` and `frame-ancestors 'none'`. If script does run, exfiltration is constrained.
+  `img-src` is `'self' data: blob:`. `blob:` is there for photos, which are shown from bytes the
+  page already holds through an object URL; it names no host, so it opens no new place for an
+  image request to go. Notably absent is any GitHub host: an `<img>` pointed at
+  `raw.githubusercontent.com` would be simpler, and is refused by this policy on purpose.
 - **The service worker caches the app shell only.** Cross-origin requests are passed through without
   being intercepted at all, so no authenticated GitHub response is ever written to a cache on this
   shared origin.
 - **The token goes nowhere else.** It is attached to `api.github.com` requests and nothing more.
+
+**Photos are public, and stay public.** A photo committed to a public repo can be fetched by
+anyone, and one that is later replaced or removed is still in the history. The app re-encodes every
+picture through a canvas before storing it, so what is committed is pixels only: no EXIF, no GPS
+position, no camera serial. That protects against the metadata, not against what is *in* the
+picture - the corner of a letter on the table behind the square is as public as the square.
 
 **If you want to harden further:** put this app on a custom domain, which gives it an origin of its
 own and removes the shared-origin problem entirely.
@@ -279,11 +307,12 @@ neither a connection nor a token.
 ```json
 {
   "format": "grannydb-backup",
-  "formatVersion": 1,
+  "formatVersion": 2,
   "exportedAt": "2026-11-10T19:04:11.000Z",
   "source": { "owner": "…", "repo": "…", "branch": "main", "dataDir": "data", "commit": "ab12…" },
   "files": { "data/squares.csv": "id,…", "data/project.json": "{…}" },
-  "pendingChanges": [ … ]
+  "pendingChanges": [ … ],
+  "photos": { "data/images/squares/S012-a1b2c3d4e5f6.jpg": "/9j/4AAQ…" }
 }
 ```
 
@@ -293,6 +322,13 @@ those texts over the files in a clone. `pendingChanges` is the queue as well, un
 says *what* was waiting, which the files alone do not. Schemas are not included: the app holds them
 parsed, and writing them back out would drop any key it does not know. The buttons beside it save
 one table's CSV on its own, for a spreadsheet.
+
+`photos` (added in format version 2; a version 1 file is a version 2 file with none) maps a repo
+path to the JPEG as base64, for the photos the pending edits point at and no others. The rule is
+the one the whole file follows: it carries what the repo does not have. A synced photo is in the
+repo, so it is left out, which also keeps the file from growing with the collection. A path that
+appears in `pendingChanges` and not in `photos` is a photo whose bytes the device had already lost
+when the backup was made. To restore one, decode it and commit it at its path along with the CSV.
 
 There is no restore button, on purpose. Restoring is a write to the repo, and the repo already has
 one way in that is reviewed, validated and reversible: a commit.
