@@ -107,6 +107,8 @@ Three ideas carry the design, each with its own page:
 | Project start date & target | Synced data in `project.json`, edited via the queue | [0028](adr/0028-project-settings-as-a-synced-json-document.md) |
 | Photos | JPEG files in the repo, about 100 KB each, under paths that are never rewritten | [0045](adr/0045-photos-are-files-in-the-repo.md), [0046](adr/0046-photo-paths-are-immutable.md) |
 | Photo files in a sync | Adds and deletes derived at replay; bytes wait beside the queue | [0047](adr/0047-file-changes-are-derived-at-replay.md), [0048](adr/0048-photo-bytes-are-kept-beside-the-queue.md) |
+| Taking a photo | The phone's own camera through a file input; the square's corners marked afterwards | [0050](adr/0050-the-camera-is-a-file-input.md) |
+| Editing a photo | A hand-written perspective warp; optional colour correction from a white and a black dot | [0049](adr/0049-the-perspective-warp-is-hand-written.md), [0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md) |
 
 ## What v1 does not do
 
@@ -114,12 +116,14 @@ The blanket layout designer and yarn usage estimation. The field registry takes 
 routes are generic, so both have somewhere to go, but neither is built. See the issue list in the
 repo.
 
-Photos are part-built. The storage half exists: an `image` field type, files committed and removed
-alongside the CSV, and the check that keeps the two in step
+Photos are part-built. Two of three parts exist. Storage: an `image` field type, files committed
+and removed alongside the CSV, and the check that keeps the two in step
 ([data model](02-data-model.md#photos-a-cell-that-points-at-a-file),
-[sync engine](04-sync-engine.md#photos-file-changes-are-derived-not-queued)). No table has a photo
-field yet, because the half that makes one worth having - cropping a picture properly, and showing
-photos taken on another device - does not.
+[sync engine](04-sync-engine.md#photos-file-changes-are-derived-not-queued)). And capture: the
+camera or a chosen file, the editor that straightens the square out of the picture, and colour
+correction ([app architecture](05-app-architecture.md#from-a-picked-file-to-a-stored-photo)). No
+table has a photo field yet, because the part that makes one worth having on more than one device
+- showing a photo that was taken on another - does not exist.
 
 Offline *was* on that list and is now built: the app installs to a home screen and opens with no
 network, showing the last data read on that device with the queue replayed on top. See

@@ -41,9 +41,16 @@ export interface Prefs {
    * about one screen and the room it is in.
    */
   theme: Theme
+  /**
+   * Whether the photo editor starts with colour correction on (see `core/image/levels.ts`). It is
+   * a habit, not a fact about a photo: someone who shoots every square on the printed card wants
+   * it on each time, and someone without the card never does. Remembered so that neither has to
+   * say so again for every square.
+   */
+  correctColours: boolean
 }
 
-export const DEFAULT_PREFS: Prefs = { lists: {}, autoSync: true, theme: 'system' }
+export const DEFAULT_PREFS: Prefs = { lists: {}, autoSync: true, theme: 'system', correctColours: false }
 
 const STORAGE_KEY = 'grannydb.prefs'
 
@@ -60,6 +67,8 @@ export function loadPrefs(): Prefs {
       // Checked against the list, not just for being a string: a value written by a later build
       // with a theme this one does not have should read as the default, not reach the stylesheet.
       theme: THEMES.includes(parsed.theme as Theme) ? (parsed.theme as Theme) : DEFAULT_PREFS.theme,
+      correctColours:
+        typeof parsed.correctColours === 'boolean' ? parsed.correctColours : DEFAULT_PREFS.correctColours,
     }
   } catch {
     return DEFAULT_PREFS

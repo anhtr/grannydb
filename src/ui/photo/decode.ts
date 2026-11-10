@@ -67,23 +67,3 @@ export async function decodeImage(file: Blob): Promise<HTMLCanvasElement> {
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
   return canvas
 }
-
-/** The largest square from the middle of the picture. */
-export function centreSquare(source: HTMLCanvasElement): HTMLCanvasElement {
-  const side = Math.min(source.width, source.height)
-  const canvas = document.createElement('canvas')
-  canvas.width = side
-  canvas.height = side
-  context2d(canvas).drawImage(
-    source,
-    Math.floor((source.width - side) / 2),
-    Math.floor((source.height - side) / 2),
-    side,
-    side,
-    0,
-    0,
-    side,
-    side,
-  )
-  return canvas
-}
