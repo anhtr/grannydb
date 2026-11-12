@@ -125,6 +125,15 @@ export async function apiText(path: string, options: RequestOptions = {}): Promi
   return await response.text()
 }
 
+/**
+ * A file as bytes, for the ones that are not text. `apiText` on a JPEG would decode it as UTF-8,
+ * replace every byte sequence that is not valid UTF-8, and hand back something no longer a picture.
+ */
+export async function apiBytes(path: string, options: RequestOptions = {}): Promise<Uint8Array> {
+  const response = await request(path, options)
+  return new Uint8Array(await response.arrayBuffer())
+}
+
 /** Plain fetch for same-origin or raw.githubusercontent URLs, with the same error shape. */
 export async function plainText(url: string, signal?: AbortSignal): Promise<string> {
   let response: Response

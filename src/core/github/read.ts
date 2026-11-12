@@ -5,7 +5,7 @@ import { buildSchemaSet, manifestPath, schemaPath } from '../schema'
 import type { SchemaSet } from '../schema'
 import { parseProject, projectPath } from '../project'
 import type { ProjectDoc } from '../project'
-import { apiJson, apiText, GitHubError, plainText } from './client'
+import { apiBytes, apiJson, apiText, GitHubError, plainText } from './client'
 import type { RepoConfig } from './config'
 
 /**
@@ -147,6 +147,32 @@ export async function readFromApi(
 
   const { schemas, tables, project } = await loadWith(read, config.dataDir)
   return { commit, schemas, tables, project, source: 'api', fetchedAt: Date.now() }
+}
+
+/**
+ * One binary file - a photo - at a commit, through the same authenticated endpoint the tables are
+ * read from.
+ *
+ * Not kept in the text cache `readFromApi` uses: the caller keeps photos in the device's photo
+ * store, where an unsynced photo already is, so there is one place to look for a photo's bytes
+ * whether this device took it or downloaded it (`store/photoLoader.ts`).
+ *
+ * The commit matters less here than for a table. A photo's path is written once (ADR 0046), so the
+ * bytes are the same at every commit that has the file. Pinning still decides *whether* it has it:
+ * a path read out of a snapshot exists at that snapshot's commit, and may not at a later one.
+ */
+export function readBytesAt(
+  config: RepoConfig,
+  token: string,
+  commit: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  return apiBytes(`/repos/${config.owner}/${config.repo}/contents/${encodeURI(path)}?ref=${commit}`, {
+    token,
+    accept: 'application/vnd.github.raw',
+    signal,
+  })
 }
 
 export interface DataBundle {

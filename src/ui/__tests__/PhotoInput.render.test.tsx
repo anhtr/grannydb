@@ -24,7 +24,24 @@ vi.mock('../photo/decode', async (original) => ({
   ...(await original<typeof import('../photo/decode')>()),
   decodeImage: vi.fn(async () => ({ width: 400, height: 300 })),
 }))
-vi.mock('../photo/encode', () => ({ encodeSquare: vi.fn(async () => new Uint8Array([0xff, 0xd8, 0x01])) }))
+// A form is only reachable with a token, and without one no photo is shown (ADR 0052).
+vi.mock('../../app/hooks', async (original) => ({
+  ...(await original<typeof import('../../app/hooks')>()),
+  useCanEdit: () => true,
+}))
+// The same for the loader, which reads the token from the store: here a photo comes only from the
+// device, where the control has just put it.
+vi.mock('../../core/store', async (original) => {
+  const store = await original<typeof import('../../core/store')>()
+  return {
+    ...store,
+    requestPhoto: (path: string) => ({
+      result: store.getPhoto(path).then((bytes) => (bytes ? { bytes } : { bytes: null, why: 'missing' as const })),
+      cancel: () => {},
+    }),
+  }
+})
+vi.mock('../photo/encode',() => ({ encodeSquare: vi.fn(async () => new Uint8Array([0xff, 0xd8, 0x01])) }))
 vi.mock('../photo/pixels', () => ({
   readPixels: () => ({ data: new Uint8ClampedArray(400 * 300 * 4), width: 400, height: 300 }),
   paintPicture: () => {},

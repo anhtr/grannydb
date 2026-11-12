@@ -4,6 +4,43 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.65, photos: a photo per square
+
+Last of three changes for a photo per square (issue #8), and the one that switches it on. **Squares
+now have a Photo field.**
+
+**Data**
+- `squares` gains `photo` (type `image`). The schema changes; `squares.csv` does not, yet: the
+  column is appended by the first sync that writes the table, as for any new field
+  ([data model](02-data-model.md#photos-a-cell-that-points-at-a-file)).
+
+**App**
+- **Squares can have a photo.** Edit a square and take or choose one; the corner editor from
+  v0.1.64 straightens it, and it syncs with the edit.
+- **The photo replaces the colour glyph in the Squares list**, and shows large on the square's own
+  page. The glyph is drawn first and the photo swapped in when it arrives, so the list never waits
+  on photos.
+- **Photos taken on another device are fetched from the repo** the first time they are shown, and
+  kept on this device after that - for later visits and offline
+  ([storage layer](03-storage-layer.md#photos-read-through-four-at-a-time)).
+- **Only with a GitHub token.** Without one, every square shows its glyph, and the square's page
+  says that a photo exists. An anonymous visitor to the public site sees no photos
+  ([ADR 0052](adr/0052-photos-are-shown-only-with-a-token.md)).
+- When a photo cannot be shown, the square's page says why: no token, the file missing from the
+  repo, or a download that failed and will be tried again.
+
+**Under the hood**
+- New `core/store/photoLoader.ts`: the device's photo store first, then the repo, with at most four
+  downloads at once, a queue a row leaves when scrolled past, one download per photo however many
+  places ask, a minute's pause after a failure, and a missing file not asked for twice at one
+  commit. Built from injected parts and tested in Node with fakes.
+- New `apiBytes` (`core/github/client.ts`) and `readBytesAt` (`core/github/read.ts`): a file's raw
+  bytes at a commit. `apiText` would have decoded a JPEG as UTF-8 and broken it.
+- New `ui/photo/PhotoOrGlyph.tsx` and `ui/useOnScreen.ts` (an `IntersectionObserver`), so a row
+  asks for its photo only when it is near the screen.
+- `usePhoto` takes whether it is wanted, and its "not stored on this device" state is replaced by
+  `unavailable` with a reason.
+
 ## 2026-12-14 - v0.1.64, photos: the camera and the corner editor
 
 Second of three changes for a photo per square (issue #8): how a picture becomes a photo. **Still

@@ -7,7 +7,8 @@ src/
   core/            no React. Pure TypeScript, testable without a DOM.
     csv/           parse, serialize, row operations
     schema/        types, loader, validation, search/filter/sort resolution, cross-table counts
-    github/        config, HTTP client, snapshot reads, the file listing, commits, auth
+    github/        config, HTTP client, snapshot reads and single-file byte reads, the file
+                   listing, commits, auth
     image/         photo paths and their naming rule, the one-file-one-row check, the search
                    for an encoding that fits the size budget (the encoder itself is passed in),
                    and the arithmetic of the photo editor: the four-corner shape, the warp that
@@ -20,11 +21,12 @@ src/
     timeline.ts    finished squares bucketed by day, week and weekday, with moving averages
     store/         change queue, merge, sync and when to run it automatically, the offline
                    snapshot cache, persistent-storage requests, the downloadable backup, photo
-                   bytes on the device and the plan of file changes a sync makes, the app store
+                   bytes on the device, fetching the ones it lacks, the plan of file changes a
+                   sync makes, the app store
   ui/              shared React: primitives, field renderers, generic list/detail/form
-    photo/         the `image` field's control and the editor it opens, and the things that need
-                   a browser: decoding a picked file onto a canvas, reading and painting pixels,
-                   and encoding a canvas as JPEG
+    photo/         the `image` field's control and the editor it opens, a list row's photo with
+                   its glyph as the fallback, and the things that need a browser: decoding a
+                   picked file onto a canvas, reading and painting pixels, encoding a canvas as JPEG
   features/        one folder per screen that is more than "a table"
   app/             router, hooks, shell, service-worker registration, the install prompt, the
                    theme choice
@@ -39,7 +41,7 @@ directly and runs them in Node during the build. The rules CI enforces and the r
 believes are literally the same code, so they cannot drift.
 
 Second, everything interesting — CSV round-tripping, queue collapsing, replay semantics, the whole
-commit protocol - is testable by calling functions. All but seven of the test files run in a plain
+commit protocol - is testable by calling functions. All but eight of the test files run in a plain
 Node environment with no DOM. That is why the tests are fast and why they are about behaviour
 rather than markup.
 
@@ -91,11 +93,14 @@ core/image/homography.ts     the warp from those corners to a square         pur
 core/image/levels.ts         colour correction from a white and a black dot  pure
 core/store/imagePlan.ts      file adds and deletes for a sync                pure
 core/store/photos.ts         bytes on the device (IndexedDB)                 no React
+core/store/photoLoader.ts    device first, then the repo, four at a time     no React, I/O injected
 ui/photo/decode.ts           file → canvas                                   needs a browser
 ui/photo/pixels.ts           canvas → numbers, numbers → canvas              needs a browser
 ui/photo/encode.ts           canvas → JPEG bytes                             needs a browser
 ui/photo/PhotoEditor.tsx     the corner-marking dialog                       React
 ui/photo/PhotoInput.tsx      the Input and Display for the registry          React
+ui/photo/PhotoOrGlyph.tsx    a list row's photo, or what it showed before    React
+ui/useOnScreen.ts            whether a row is near the screen                React hook
 app/usePhoto.ts              a path → something an <img> can show            React hook
 ```
 
@@ -108,8 +113,26 @@ the encoder as an argument (`encodePolicy.ts`), the browser hands it `canvas.toB
 **dependency injection** at its plainest, and the same move as `syncChanges` taking a `photos`
 getter instead of importing the store: the part with the logic stays a function of its arguments.
 
-`usePhoto` reads the device's store only; fetching a photo this device has never held is not built
-yet, and until it is a photo taken on another device shows as "Not stored on this device".
+`photoLoader.ts` is the same move a third time. Whether a photo comes from the device or the
+repo, how many downloads run at once, when to stop after a failure - every rule is in
+`createPhotoLoader`, which is handed the store, the network and the clock, and is tested with
+fakes for all three. The app builds one with the real ones (`requestPhoto`), and `usePhoto` is
+what is left for React: ask when the row is on screen, withdraw when it leaves, turn the bytes into
+an object URL and revoke it after.
+
+#### Showing a photo
+
+Where a square has a photo and it can be shown, it takes the colour glyph's place in the list row
+(`PhotoOrGlyph`, at the glyph's size so the row does not move) and appears large on the record page
+(`PhotoDisplay`). Where it cannot - no token, offline with nothing held, a failed download, a file
+missing from the repo - the list keeps the glyph and the record page says which, in a sentence. The
+glyph is drawn at once and the photo swapped in when it arrives, so the list never waits for
+photos and is never worse than it was without them.
+
+No token means no photo, even one the device holds
+([ADR 0052](adr/0052-photos-are-shown-only-with-a-token.md)). How the bytes are fetched, and the
+rules that keep four hundred rows from becoming four hundred simultaneous requests, are in the
+[storage layer](03-storage-layer.md#photos-read-through-four-at-a-time).
 
 #### From a picked file to a stored photo
 
@@ -572,6 +595,8 @@ Coverage is deliberately concentrated where a bug loses data rather than annoys 
 | `buildData.test.ts` | the data check run on a small repo built in a temp folder: a pointer with no file, a file with no row, a file over the size limit |
 | `ui/__tests__/PhotoInput.render.test.tsx` | the photo control with the canvas stubbed: every picked file goes through the editor, the bytes are stored before the form hears the path, each replacement gets a new path, and the camera is offered only to a coarse pointer (jsdom) |
 | `ui/__tests__/PhotoEditor.render.test.tsx` | the corner-marking dialog with the canvas stubbed: dragging and arrow keys move a marker and stop at the picture's edge, crossed corners and a misplaced colour marker refuse with the reason, Use hands back the shape that is on screen (jsdom) |
+| `photoLoader.test.ts` | fetching photos against a fake repo, store and clock: nothing without a token, the device before the network, four downloads at once, a withdrawn request leaving the queue, one download for two askers, the pause after a failure, a missing file not asked for twice at one commit |
+| `ui/__tests__/PhotoOrGlyph.render.test.tsx` | the glyph until a photo's bytes arrive and the photo after, the glyph and no request without a token, a request withdrawn when its row goes, no old photo under a new path, and what the record page says when a photo cannot be shown (jsdom) |
 | `prefs.test.ts` | device preferences read back from storage; a missing or unknown theme reads as "system", and prefs saved before colour correction existed read as off |
 | `theme.test.ts` | `applyTheme`: the `data-theme` mark and the two chrome-colour metas for each choice, and the mark removed for "system" (jsdom) |
 | `appVersion.test.ts` | the version read from a changelog heading, and that the real changelog's first heading is one it can read |

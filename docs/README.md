@@ -51,6 +51,10 @@ If you already know these ideas from data engineering, here is where each one sh
 | Ordered writes across two stores | Photo bytes stored before the pointer is queued — [sync engine](04-sync-engine.md) |
 | Mark-and-sweep garbage collection | The device's photo store, swept at start-up — [sync engine](04-sync-engine.md) |
 | Backpressure | At most four blob uploads at once — [storage layer](03-storage-layer.md) |
+| Read-through cache | Photos fetched on a miss and kept in the device's photo store — [storage layer](03-storage-layer.md) |
+| Bounded concurrency, single flight, cancellation | At most four photo downloads; one per photo however many ask; a row scrolled past leaves the queue — [storage layer](03-storage-layer.md) |
+| Circuit breaker | One failed photo download pauses the rest for a minute — [storage layer](03-storage-layer.md) |
+| Negative caching | A photo file the repo lacks is not asked for again at the same commit — [storage layer](03-storage-layer.md) |
 | Functional core, humble shell | The photo editor's arithmetic in `core/image`, its canvas calls alone in `ui/photo/pixels.ts` — [app architecture](05-app-architecture.md) |
 | Gather, not scatter | The warp loops over the output and looks each pixel up — [ADR 0049](adr/0049-the-perspective-warp-is-hand-written.md) |
 | Calibration against a reference standard | Colour correction from a white and a black dot — [ADR 0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md) |

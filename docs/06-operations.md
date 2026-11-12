@@ -214,6 +214,14 @@ the two only needs a moment online in between; pending edits made in one are inv
 until then. Nothing is lost either way; they are just two devices as far as the sync engine is
 concerned.
 
+**Photos fill in on each device as they are looked at.** A device downloads a photo the first time
+it shows it and keeps it, so the first scroll through the Squares list on a new phone fetches about
+four hundred files, once, and later visits fetch none, offline included. Kept, they take up to
+about 40 MB of the browser's storage for the whole collection; photos no square points at any more
+are cleared at the next start-up. To see photos offline on a device, scroll through the list once
+with signal. Without a token no photo is shown at all, so an anonymous visitor sees the colour
+glyphs ([ADR 0052](adr/0052-photos-are-shown-only-with-a-token.md)).
+
 ### Creating the token
 
 GitHub → Settings → Developer settings → **Fine-grained personal access tokens** → Generate new:
