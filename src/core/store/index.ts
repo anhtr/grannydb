@@ -35,6 +35,8 @@ export { syncChanges, loadLastSync, saveLastSync, lastSyncFrom, LAST_SYNC_ISSUE_
 export type { ImagePlan } from './imagePlan'
 export { pendingPhotoPaths, planImageFiles, sameImagePaths } from './imagePlan'
 export { putPhoto, getPhoto, sweepPhotos, referencedPhotoKeys } from './photos'
+export type { PhotoMiss, PhotoRequest, PhotoResult, PhotoSource, PhotoLoaderDeps } from './photoLoader'
+export { createPhotoLoader, requestPhoto, PHOTO_DOWNLOADS, PHOTO_RETRY_AFTER_MS } from './photoLoader'
 export type { Backup, BackupInput } from './backup'
 export { buildBackup, tableCsv } from './backup'
 export type { AutoSyncBlocker, AutoSyncTrigger } from './autoSync'

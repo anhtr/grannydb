@@ -91,6 +91,37 @@ repo from before the file existed still loads, and the first edit from Settings 
 Signed-in users deliberately do *not* read the bundle. It is only as fresh as the last deploy
 (~1 minute behind), and you should never wait on a CI run to see an edit you just made.
 
+### Photos: read through, four at a time
+
+A photo is not part of a snapshot. Reading every one with the tables would make opening the app
+cost forty megabytes, so a snapshot carries only the paths, and each photo is fetched when
+something on screen wants it: the same contents request as a table, at the same pinned commit,
+asking for the raw bytes (`readBytesAt` in [`read.ts`](../src/core/github/read.ts)). Only with a
+token: without one no photo is shown, and none is fetched
+([ADR 0052](adr/0052-photos-are-shown-only-with-a-token.md)).
+
+The bytes are not put in the text cache above. They go into the device's photo store, the one an
+unsynced photo already waits in ([sync engine](04-sync-engine.md#the-bytes-live-beside-the-log)),
+which makes the store a **read-through cache**: ask it, and on a miss fetch, keep and answer. A
+photo's path is written once, so the bytes under a path never go stale, and there is no more
+invalidation to do here than for a blob keyed by sha.
+
+What is new is volume. The Squares list draws all its rows, so "fetch what is on screen" is up to
+four hundred requests in one scroll, and
+[`photoLoader.ts`](../src/core/store/photoLoader.ts) shapes them:
+
+| Rule | Pattern | Why |
+|---|---|---|
+| A row asks only when it is near the screen | lazy loading | `IntersectionObserver`, in [`useOnScreen.ts`](../src/ui/useOnScreen.ts) |
+| At most four downloads at once; the rest queue in order | bounded concurrency | the same number as blob uploads; the request the user is waiting on is not starved |
+| A row scrolled past before its turn leaves the queue | cancellation | flicking to the bottom downloads the bottom |
+| Two places asking for one photo share a download | single flight | the list row and the record page |
+| Any failure but a missing file pauses all downloads for a minute | circuit breaker | offline or rate limited, the next request fails the same way |
+| A missing file is not asked for again at the same commit | negative cache | a broken pointer the data check already reports |
+
+Every rule is tested in Node against a fake repo, a fake store and a fake clock
+(`photoLoader.test.ts`).
+
 ## Writes
 
 ### Why not `PUT /contents/{path}`
@@ -201,7 +232,9 @@ what lets the loader know to reach for the saved snapshot. An `AbortError` is pa
 untouched — a cancelled request is deliberate, not a flat tyre.
 
 Rate limits are a non-issue in practice: 5,000 requests/hour authenticated, and a full load is about
-eight, most of which get cached forever by sha.
+eight, most of which get cached forever by sha. Photos are the largest spender: one request per
+photo the first time a device shows it, so about four hundred for a full scroll of the list on a
+new device, once.
 
 ## What this is not
 

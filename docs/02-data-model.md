@@ -74,6 +74,7 @@ see [ADR 0012](adr/0012-hidden-tables-for-lookup-only-data.md).
 | `position` | text | Free text for now — the layout is undecided |
 | `notes` | textarea | |
 | `construction_type` | enum, inherited | `solid` / `holey`. Blank means "use the design's" — see [ADR 0016](adr/0016-field-level-inherited-values.md) |
+| `photo` | image | A repo path to the square's photo, or blank. Added with the first sync after v0.1.65 - see [photos](#photos-a-cell-that-points-at-a-file) |
 
 The target the Progress screen counts toward is not on this table — it lives in `project.json`
 (below).
@@ -459,8 +460,10 @@ call it a *claim check*): the small thing that travels everywhere carries a refe
 thing is stored once and fetched by whoever needs it. Why the payload is in the repo at all, rather
 than somewhere built for images, is [ADR 0045](adr/0045-photos-are-files-in-the-repo.md).
 
-No table uses the type yet. The machinery below is in place and tested; `squares` gains its `photo`
-field when the screens that show one are built.
+`squares` has one, `photo`. Its column is not in `squares.csv` yet and is not needed there: the
+first sync that writes the table appends every schema field the file lacks (`toFile` in
+[`sync.ts`](../src/core/store/sync.ts)), so the column arrives with the first edit, as any new
+field's does. Adding it by hand would rewrite every row of a file the app commits to all the time.
 
 ### The path is written once
 

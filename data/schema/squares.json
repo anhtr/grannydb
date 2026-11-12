@@ -20,6 +20,7 @@
   ],
   "fields": [
     { "key": "id", "label": "ID", "type": "id", "list": true },
+    { "key": "photo", "label": "Photo", "type": "image", "help": "Get all four corners in the frame. Photographed on a card with a white dot and a black dot, its colours can be corrected." },
     {
       "key": "status",
       "label": "Status",

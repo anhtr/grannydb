@@ -274,6 +274,12 @@ wanted); a path anywhere in the queue is kept even if a later change replaced it
 stored since the page loaded is spared, because a photo in a form that is open and not yet saved
 is pointed at by nothing the sweep can see.
 
+The same store holds photos this device **downloaded**, as a cache
+([storage layer](03-storage-layer.md#photos-read-through-four-at-a-time)). Nothing marks which
+entries are which, and nothing needs to: a downloaded photo is pointed at by the read model, so the
+sweep keeps it for exactly as long as an outbox entry would be kept, and drops it once a sync
+replaces or removes the photo.
+
 ### When the bytes are not there
 
 A queued edit can point at a photo this device no longer has: site data cleared, storage evicted,

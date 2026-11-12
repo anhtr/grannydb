@@ -109,6 +109,7 @@ Three ideas carry the design, each with its own page:
 | Photo files in a sync | Adds and deletes derived at replay; bytes wait beside the queue | [0047](adr/0047-file-changes-are-derived-at-replay.md), [0048](adr/0048-photo-bytes-are-kept-beside-the-queue.md) |
 | Taking a photo | The phone's own camera through a file input; the square's corners marked afterwards | [0050](adr/0050-the-camera-is-a-file-input.md) |
 | Editing a photo | A hand-written perspective warp; optional colour correction from a white and a black dot | [0049](adr/0049-the-perspective-warp-is-hand-written.md), [0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md) |
+| Showing a photo | Through the API with a token, kept on the device once fetched; the colour glyph otherwise | [0052](adr/0052-photos-are-shown-only-with-a-token.md) |
 
 ## What v1 does not do
 
@@ -116,14 +117,11 @@ The blanket layout designer and yarn usage estimation. The field registry takes 
 routes are generic, so both have somewhere to go, but neither is built. See the issue list in the
 repo.
 
-Photos are part-built. Two of three parts exist. Storage: an `image` field type, files committed
-and removed alongside the CSV, and the check that keeps the two in step
-([data model](02-data-model.md#photos-a-cell-that-points-at-a-file),
-[sync engine](04-sync-engine.md#photos-file-changes-are-derived-not-queued)). And capture: the
-camera or a chosen file, the editor that straightens the square out of the picture, and colour
-correction ([app architecture](05-app-architecture.md#from-a-picked-file-to-a-stored-photo)). No
-table has a photo field yet, because the part that makes one worth having on more than one device
-- showing a photo that was taken on another - does not exist.
+Photos *were* on that list and are now built, with one deliberate limit: they are shown only with
+a token. An anonymous visitor to the public site sees the colour glyphs
+([ADR 0052](adr/0052-photos-are-shown-only-with-a-token.md)). One photo per square; several per
+record, galleries, and photos of yarns or designs are not built, though the field type would carry
+the last of those as a schema change.
 
 Offline *was* on that list and is now built: the app installs to a home screen and opens with no
 network, showing the last data read on that device with the queue replayed on top. See

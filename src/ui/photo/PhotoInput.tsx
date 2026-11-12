@@ -4,6 +4,7 @@ import { imagePath, newImageToken } from '../../core/image'
 import { appStore, putPhoto } from '../../core/store'
 import { useAppState } from '../../app/hooks'
 import { usePhoto } from '../../app/usePhoto'
+import type { PhotoState } from '../../app/usePhoto'
 import { Button } from '../components'
 import type { FieldDisplayProps, FieldInputProps } from '../fields'
 import { decodeImage } from './decode'
@@ -139,9 +140,7 @@ export function PhotoInput({ field, value, onChange, id, row, schema }: FieldInp
           ) : null}
         </div>
       </div>
-      {has && photo.status === 'missing' ? (
-        <p className="mt-1.5 text-xs text-muted">This {label} is not stored on this device.</p>
-      ) : null}
+      {has && photo.why ? <p className="mt-1.5 text-xs text-muted">{unavailable(label, photo.why)}</p> : null}
       {unkept && has ? (
         <p className="mt-1.5 text-xs text-muted">
           This browser would not store the {label}, so it will be lost if the page closes before the next sync.
@@ -173,9 +172,26 @@ export function PhotoInput({ field, value, onChange, id, row, schema }: FieldInp
   )
 }
 
+/** Why a photo the record has is not shown, in a sentence. */
+function unavailable(label: string, why: NonNullable<PhotoState['why']>): string {
+  switch (why) {
+    case 'anonymous':
+      return `There is a ${label}. ${label[0].toUpperCase()}${label.slice(1)}s are shown with a GitHub token.`
+    case 'missing':
+      return `The ${label} file is missing from the repo.`
+    case 'failed':
+      return `The ${label} could not be loaded just now. It will be tried again.`
+  }
+}
+
+/**
+ * The record page's photo: large, because this is the one place there is room to see the stitches.
+ * Lists show it small, in place of the colour glyph (`PhotoOrGlyph`).
+ */
 export function PhotoDisplay({ field, value, row, schema }: FieldDisplayProps) {
   const photo = usePhoto(value)
   if (value === '') return <span className="text-muted">—</span>
-  if (photo.url) return <Thumbnail url={photo.url} alt={altText({ field, row, schema })} size="size-40" />
-  return <span className="text-muted">{photo.status === 'loading' ? '…' : 'Not stored on this device'}</span>
+  if (photo.url) return <Thumbnail url={photo.url} alt={altText({ field, row, schema })} size="aspect-square w-full max-w-80" />
+  if (photo.why) return <span className="text-sm text-muted">{unavailable(field.label.toLowerCase(), photo.why)}</span>
+  return <span className="text-muted">…</span>
 }

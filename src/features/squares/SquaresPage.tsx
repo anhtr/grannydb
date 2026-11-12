@@ -8,6 +8,7 @@ import { Badge, BadgeStack, ColourGlyph } from '../../ui/components'
 import { RecordList } from '../../ui/RecordList'
 import type { FilterDescriptor } from '../../ui/RecordList'
 import { statusTone } from '../../ui/status'
+import { PhotoOrGlyph } from '../../ui/photo/PhotoOrGlyph'
 
 function SquareRow({ row, schema }: { row: CsvRow; schema: TableSchema }) {
   const yarns = useLookup('yarns')
@@ -32,17 +33,26 @@ function SquareRow({ row, schema }: { row: CsvRow; schema: TableSchema }) {
   // Main and extras in one breath, main first — same order the glyph draws them in.
   const colourNames = [mainTitle, ...extraTitles].filter((t): t is string => !!t).join('/')
   const glyphTitle = [mainTitle, ...extraTitles].filter((t): t is string => !!t).join(' + ')
+  // Found by type rather than by name, so the photo column can be called anything in the schema.
+  const photoField = schema.fields.find((f) => f.type === 'image')
 
   return (
     <div className="flex items-center gap-3">
-      <ColourGlyph
-        mainHex={mainYarn?.hex}
-        mainPattern={mainYarn?.pattern}
-        extraHexes={extras.map((id) => yarns.get(id)?.hex)}
-        extraPatterns={extras.map((id) => yarns.get(id)?.pattern)}
+      <PhotoOrGlyph
+        path={photoField ? (row[photoField.key] ?? '') : ''}
+        alt={`${photoField?.label ?? 'Photo'} of ${schema.labelSingular.toLowerCase()} ${row.id}`}
         size={32}
-        title={glyphTitle || undefined}
-        className="shrink-0"
+        fallback={
+          <ColourGlyph
+            mainHex={mainYarn?.hex}
+            mainPattern={mainYarn?.pattern}
+            extraHexes={extras.map((id) => yarns.get(id)?.hex)}
+            extraPatterns={extras.map((id) => yarns.get(id)?.pattern)}
+            size={32}
+            title={glyphTitle || undefined}
+            className="shrink-0"
+          />
+        }
       />
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">
