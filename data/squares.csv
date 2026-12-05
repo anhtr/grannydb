@@ -288,3 +288,4 @@ S284,done,,,2026-12-02,,D257,"20 + 1 + 3 ch. Add 3 border rounds (sc, fp/bpdc, h
 S285,done,,2026-12-02,2026-12-03,,D258,"16 + 4 + 2 ch. Add 3 border rounds (sc, hdc, sc).",Y85,,,,
 S286,done,,,2026-12-03,,D259,4 colors only.,Y93,Y90;Y89;Y92,,,
 S287,done,,,2026-12-04,,D260,3 colors only. Last round is dc instead of hdc.,Y65,Y120;Y17,,,
+S288,done,,,2026-12-04,,D261,Adjust stitch count. Add 1 border round (sc). 3 colors only.,Y65,Y76;Y131,,,
