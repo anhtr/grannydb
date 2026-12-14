@@ -8,10 +8,11 @@ import {
   levels,
   quadProblem,
   quadSide,
+  readPhotoPage,
   sampleDisc,
   sampleRadius,
 } from '../../core/image'
-import type { Point, Quad } from '../../core/image'
+import type { PhotoPageReading, Point, Quad } from '../../core/image'
 import { Button } from '../components'
 import { useDialog } from '../dialog'
 import { WORKING_MAX_EDGE } from './decode'
@@ -32,6 +33,9 @@ const ARROWS: Record<string, readonly [number, number]> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 }
+
+/** The printable page the corners and colours can be read from. Served beside the app, from `public/`. */
+const PHOTO_PAGE_URL = `${import.meta.env.BASE_URL}photo-page.pdf`
 
 /** Canvas pixels, not CSS ones: twice what is shown, so both stay sharp on a phone's screen. */
 const LOUPE_PIXELS = 224
@@ -107,6 +111,12 @@ export function PhotoEditor({
   /** The handle the loupe is showing: the one being dragged, or being moved with the keys. */
   const [magnified, setMagnified] = useState<number | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  /** What the photo page said, once it has been looked for; null while looking. */
+  const [reading, setReading] = useState<PhotoPageReading | null>(null)
+  /** With the page found, whether to use its colour correction. On unless unticked for this photo. */
+  const [pageColours, setPageColours] = useState(true)
+  /** Set once a corner is moved by hand, so a page found afterwards does not move it back. */
+  const touched = useRef(false)
 
   // Read once. It is the whole picture as numbers - some megabytes - and every preview, sample and
   // final warp below is arithmetic on this one copy.
@@ -114,15 +124,22 @@ export function PhotoEditor({
   const quad = useMemo(() => points.slice(0, 4) as unknown as Quad, [points])
   const problem = quadProblem(quad)
 
+  // With a photo page in the picture its paper and grey row correct the colours, and the two dot
+  // markers are not needed. Without one, the editor is as it was before there was a page.
+  const onPage = reading !== null && reading.pageProblem === null
+  const correcting = onPage ? pageColours : correctColours
   const radius = sampleRadius(width, height)
   const white = points[WHITE]
   const black = points[BLACK]
   const correction = useMemo(
-    () => (correctColours ? levels(sampleDisc(pixels, black, radius), sampleDisc(pixels, white, radius)) : null),
-    [correctColours, pixels, black, white, radius],
+    () =>
+      correctColours && !onPage ? levels(sampleDisc(pixels, black, radius), sampleDisc(pixels, white, radius)) : null,
+    [correctColours, onPage, pixels, black, white, radius],
   )
   const luts = correction?.ok ? correction.luts : undefined
-  const refusal = problem ?? (correction && !correction.ok ? correction.reason : null)
+  const shading = onPage && pageColours && reading.shading?.ok ? reading.shading.shading : undefined
+  const pageRefusal = onPage && pageColours && reading.shading && !reading.shading.ok ? reading.shading.reason : null
+  const refusal = problem ?? pageRefusal ?? (correction && !correction.ok ? correction.reason : null)
 
   // How much of the picture the loupe shows, and how far one press of an arrow key goes: both a
   // fraction of the picture, so they feel the same on a small upload as on a camera original.
@@ -134,12 +151,27 @@ export function PhotoEditor({
     if (picture.current) paintPicture(picture.current, source)
   }, [source])
 
+  // Look for the photo page once the dialog has been drawn: it takes a moment on a large photo, and
+  // the picture is worth seeing in the meantime. Its corners are only a starting place - they go
+  // where the handles are, and can be dragged like any others.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const found = readPhotoPage(pixels)
+      setReading(found)
+      if (found.quad && !touched.current) {
+        const quad = found.quad.map((p) => clampPoint(p, width, height))
+        setPoints((was) => [...quad, ...was.slice(4)])
+      }
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [pixels, width, height])
+
   // The result as it will be stored, redrawn on every move. It is small, so the same warp that
   // takes a noticeable moment at full size is instant here - and it is the only honest way to show
   // what "Correct colours" is about to do.
   useEffect(() => {
-    if (preview.current && !problem) paintSquare(preview.current, pixels, quad, luts)
-  }, [pixels, quad, luts, problem])
+    if (preview.current && !problem) paintSquare(preview.current, pixels, quad, luts, shading)
+  }, [pixels, quad, luts, shading, problem])
 
   useEffect(() => {
     if (loupe.current && magnified !== null) paintLoupe(loupe.current, source, points[magnified], span)
@@ -152,6 +184,7 @@ export function PhotoEditor({
   }
 
   const move = (index: number, to: Point) => {
+    touched.current = true
     const next = clampPoint(to, width, height)
     setPoints((was) => was.map((point, i) => (i === index ? next : point)))
   }
@@ -202,7 +235,7 @@ export function PhotoEditor({
       // As many pixels as the longest edge had in the photo - see `quadSide` - and the encoder
       // scales down from there. Scaling down afterwards averages; warping straight to the final
       // size would sample one point in several and shimmer on the stitches.
-      onUse(straighten(pixels, quad, Math.min(quadSide(quad), WORKING_MAX_EDGE), luts))
+      onUse(straighten(pixels, quad, Math.min(quadSide(quad), WORKING_MAX_EDGE), luts, shading))
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e))
     }
@@ -231,6 +264,15 @@ export function PhotoEditor({
           <p id={hintId} className="text-sm text-muted">
             Drag each marker onto a corner of the square. With a keyboard, the arrow keys move a marker and Shift
             moves it further.
+          </p>
+          <p aria-live="polite" className="text-sm">
+            {reading === null
+              ? 'Looking for the photo page…'
+              : !onPage
+                ? null
+                : reading.squareFound
+                  ? 'Found the photo page and the square. Check the corners before you use the photo.'
+                  : 'Found the photo page, but not the square on it. Drag the corners onto the square.'}
           </p>
         </div>
 
@@ -264,7 +306,7 @@ export function PhotoEditor({
           </svg>
 
           {HANDLES.map((handle, index) => {
-            if (handle.kind !== 'corner' && !correctColours) return null
+            if (handle.kind !== 'corner' && (!correctColours || onPage)) return null
             const at = points[index]
             return (
               <button
@@ -342,16 +384,25 @@ export function PhotoEditor({
                 id={correctId}
                 type="checkbox"
                 className="size-5 accent-[var(--color-accent)]"
-                checked={correctColours}
+                checked={correcting}
                 disabled={busy}
-                onChange={(e) => onCorrectColours(e.target.checked)}
+                onChange={(e) => (onPage ? setPageColours(e.target.checked) : onCorrectColours(e.target.checked))}
               />
               <span className="text-sm font-medium">Correct colours</span>
             </label>
             <p className="text-xs text-muted">
-              {correctColours
-                ? 'Put the White and Black markers on the white dot and the black dot of the card.'
-                : 'For a square photographed on the card with a white dot and a black dot.'}
+              {onPage ? (
+                'Balanced from the paper and the grey patches of the photo page.'
+              ) : (
+                <>
+                  {correctColours
+                    ? 'Put the White and Black markers on the white dot and the black dot of the card. '
+                    : 'For a square photographed on the photo page, or on a card with a white dot and a black dot. '}
+                  <a href={PHOTO_PAGE_URL} target="_blank" rel="noopener" className="underline">
+                    Print the photo page
+                  </a>
+                </>
+              )}
             </p>
           </div>
         </div>

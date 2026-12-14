@@ -63,7 +63,9 @@ export function linearToSrgb(linear: number): number {
   return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055))
 }
 
-const TO_LINEAR = Float64Array.from({ length: 256 }, (_, byte) => srgbToLinear(byte))
+/** Each possible byte, decoded to linear light. */
+export const SRGB_TO_LINEAR = Float64Array.from({ length: 256 }, (_, byte) => srgbToLinear(byte))
+const TO_LINEAR = SRGB_TO_LINEAR
 
 /** Radius of the patch read under a marker: big enough to average out grain, small enough to stay on a dot. */
 export function sampleRadius(width: number, height: number): number {

@@ -14,7 +14,8 @@
     "validate-data": "tsx scripts/build-data.ts --check",
     "build-icons": "tsx scripts/build-icons.ts",
     "plot-yarns": "tsx scripts/plot-yarn-colours.ts",
-    "plot-blanket": "tsx scripts/plot-blanket.ts"
+    "plot-blanket": "tsx scripts/plot-blanket.ts",
+    "build-photo-page": "tsx scripts/build-photo-page.ts"
   },
   "dependencies": {
     "idb-keyval": "^6.2.1",

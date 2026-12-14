@@ -12,11 +12,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
-import type { ChannelLuts, Quad } from '../../core/image'
+import type { ChannelLuts, PhotoPageReading, Quad, Shading } from '../../core/image'
+import { readPhotoPage } from '../../core/image'
 import { PhotoEditor } from '../photo/PhotoEditor'
 import { paintLoupe, paintSquare, straighten } from '../photo/pixels'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/** No photo page in the picture, unless a test says otherwise: finding one is tested in Node (`photoPage.test.ts`). */
+const NO_PAGE: PhotoPageReading = { pageProblem: 'No photo page found.', quad: null, squareFound: false, shading: null }
+vi.mock('../../core/image', async (original) => ({
+  ...(await original<typeof import('../../core/image')>()),
+  readPhotoPage: vi.fn(() => NO_PAGE),
+}))
 
 vi.mock('../photo/pixels', () => {
   const width = 400
@@ -88,7 +96,30 @@ function pointer(name: string, type: string, clientX: number, clientY: number) {
   })
 }
 
-const lastStraighten = () => vi.mocked(straighten).mock.calls.at(-1) as unknown as [unknown, Quad, number, ChannelLuts | undefined]
+const lastStraighten = () =>
+  vi.mocked(straighten).mock.calls.at(-1) as unknown as [unknown, Quad, number, ChannelLuts | undefined, Shading | undefined]
+
+/** Let the editor's look for the photo page, which waits for the dialog to be drawn, run. */
+async function looked() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+const FOUND_QUAD: Quad = [
+  { x: 110, y: 40 },
+  { x: 300, y: 50 },
+  { x: 290, y: 250 },
+  { x: 100, y: 240 },
+]
+const SHADING = { pageFromPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1] } as unknown as Shading
+const onPage = (over: Partial<PhotoPageReading> = {}): PhotoPageReading => ({
+  pageProblem: null,
+  quad: FOUND_QUAD,
+  squareFound: true,
+  shading: { ok: true, shading: SHADING },
+  ...over,
+})
 
 beforeEach(() => {
   used = []
@@ -260,5 +291,74 @@ describe('photo editor', () => {
     })
     expect(cancelled).toBe(2)
     expect(used).toEqual([])
+  })
+
+  it('offers the photo page to print when there is none in the picture', async () => {
+    render()
+    await looked()
+    const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Print the photo page')!
+    expect(link.getAttribute('href')).toMatch(/photo-page\.pdf$/)
+    // And the corners are where they always started.
+    expect(at('Top left corner')).toEqual({ x: 80, y: 30 })
+  })
+})
+
+describe('photo editor on the photo page', () => {
+  it('puts the corners on the square it found, and corrects colours from the page without the dots', async () => {
+    vi.mocked(readPhotoPage).mockReturnValueOnce(onPage())
+    // The device's setting for the dots is off; the page's correction is on regardless.
+    render(false)
+    await looked()
+
+    expect(document.body.textContent).toMatch(/Found the photo page and the square/)
+    expect(at('Top left corner')).toEqual({ x: 110, y: 40 })
+    expect(at('Bottom left corner')).toEqual({ x: 100, y: 240 })
+    expect(handle('White dot')).toBeNull()
+    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true)
+
+    act(() => button('Use photo').click())
+    const [, quad, , luts, shading] = lastStraighten()
+    expect(quad).toEqual(FOUND_QUAD)
+    expect(luts).toBeUndefined()
+    expect(shading).toBe(SHADING)
+  })
+
+  it('still lets the corners be moved before the photo is used', async () => {
+    vi.mocked(readPhotoPage).mockReturnValueOnce(onPage())
+    render()
+    await looked()
+    key('Top left corner', 'ArrowLeft', true)
+    act(() => button('Use photo').click())
+    expect(lastStraighten()[1][0]).toEqual({ x: 100, y: 40 })
+  })
+
+  it('leaves a corner the person has already moved where they put it', async () => {
+    vi.mocked(readPhotoPage).mockReturnValueOnce(onPage())
+    render()
+    key('Top left corner', 'ArrowRight')
+    await looked()
+    expect(at('Top left corner')).toEqual({ x: 81, y: 30 })
+  })
+
+  it('starts the corners on the frame, and says so, when the square was not found', async () => {
+    vi.mocked(readPhotoPage).mockReturnValueOnce(onPage({ squareFound: false }))
+    render()
+    await looked()
+    expect(document.body.textContent).toMatch(/not the square on it/)
+    expect(at('Top right corner')).toEqual({ x: 300, y: 50 })
+  })
+
+  it('refuses a correction the page could not give, and can be used uncorrected instead', async () => {
+    vi.mocked(readPhotoPage).mockReturnValueOnce(onPage({ shading: { ok: false, reason: 'The paper is too bright.' } }))
+    render()
+    await looked()
+    expect(status()).toBe('The paper is too bright.')
+    expect(button('Use photo').disabled).toBe(true)
+
+    act(() => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    expect(status()).toBe('')
+    act(() => button('Use photo').click())
+    expect(lastStraighten()[4]).toBeUndefined()
+    expect(used).toHaveLength(1)
   })
 })

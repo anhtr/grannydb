@@ -4,6 +4,45 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.67, the photo page
+
+**A printable page to photograph squares on, which the app reads by itself.** Lay a square in the
+frame, photograph the whole sheet, and the editor opens with the corners already on the square and
+the colours balanced from the paper and a row of greys. The corners can still be dragged before
+"Use photo".
+
+**App**
+- **The photo page** (`photo-page.pdf`, linked from the photo editor): US Letter, a coded marker in
+  each corner, a 5.25-inch frame for squares of about 4 inches, ten black-ink greys, and a row of
+  colour patches kept for a later, calibrated correction
+  ([ADR 0056](adr/0056-the-photo-page-is-drawn-from-the-layout-the-app-reads.md)).
+- **The editor finds the page and the square.** Three of the four markers are enough. The square's
+  own four corners are found, so one that is not quite square or not quite 4 inches is cropped to
+  its edges. A corner already moved is not moved again; an empty page puts the corners on the
+  frame; no page leaves the editor as it was
+  ([ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md)).
+- **Colours on the page are balanced from the page.** A lamp brighter at one end of the sheet is
+  evened out, and the greys set each channel, so the same square under a warm lamp and cool daylight
+  comes out within a few levels. This is consistency between photos taken on the same printout, not
+  true colour ([ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md)). It is
+  on by default there, and the photo says why when it cannot be done (glare, too little paper).
+
+**Data**
+- The Photo field's help text names the photo page. No column changes.
+
+**Under the hood**
+- New in `core/image`: `page.ts` (the layout), `markers.ts` (finding and decoding the markers),
+  `pageFind.ts` (the page's homography, the square, `readPhotoPage`), `pageShading.ts` (the flat
+  field and grey curves) and `shading.ts` (applying them).
+- `homography.ts` gains `fitHomography` (least squares over any number of points, normalised),
+  `multiply` and `invert`; `warpToSquare` takes an optional page shading. `levels.ts` exports its
+  sRGB-to-linear table.
+- `scripts/build-photo-page.ts` (`npm run build-photo-page`) writes the PDF from `page.ts` by hand;
+  the PDF is committed in `public/` and precached with the shell
+  ([operations](06-operations.md#the-pipeline)).
+- `photoPage.test.ts` renders the page from its layout through a camera and lights and checks what
+  is found; the editor tests cover the page path with `readPhotoPage` replaced.
+
 ## 2026-12-14 - v0.1.66, updates no longer leave a blank page
 
 **App**

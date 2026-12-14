@@ -58,6 +58,12 @@ If you already know these ideas from data engineering, here is where each one sh
 | Functional core, humble shell | The photo editor's arithmetic in `core/image`, its canvas calls alone in `ui/photo/pixels.ts` — [app architecture](05-app-architecture.md) |
 | Gather, not scatter | The warp loops over the output and looks each pixel up — [ADR 0049](adr/0049-the-perspective-warp-is-hand-written.md) |
 | Calibration against a reference standard | Colour correction from a white and a black dot — [ADR 0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md) |
+| Fiducial markers | Four coded squares that let the app find the printed photo page — [ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md) |
+| Integral image (summed-area table) | The markers' adaptive threshold, each local average in four lookups — [ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md) |
+| Least squares, outlier rejection | Sixteen marker corners fitted at once, a disagreeing marker dropped — [ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md) |
+| Flat-field correction | The page's own margin as the evenly lit target — [ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md) |
+| Single source of truth (generated artefact) | The photo page PDF drawn from the layout the detector reads — [ADR 0056](adr/0056-the-photo-page-is-drawn-from-the-layout-the-app-reads.md) |
+| Morphological closing | Bridging a lacy square's holes before taking its outline — [ADR 0056](adr/0056-the-photo-page-is-drawn-from-the-layout-the-app-reads.md) |
 | Forward/backward schema compatibility | Unknown-column preservation — [data model](02-data-model.md) |
 
 ## Keeping these current

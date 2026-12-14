@@ -12,7 +12,8 @@ src/
     image/         photo paths and their naming rule, the one-file-one-row check, the search
                    for an encoding that fits the size budget (the encoder itself is passed in),
                    and the arithmetic of the photo editor: the four-corner shape, the warp that
-                   straightens it, the colour correction
+                   straightens it, the colour correction, and reading the printed photo page:
+                   its layout, its markers, the square on it and the colour of its paper and greys
     project/       project.json: parse, validate, read start date, targets and time zone, apply key edits
     prefs/         device-local app preferences (per-table list filters/sort, auto sync, theme,
                    whether photos are colour corrected)
@@ -91,6 +92,11 @@ core/image/encodePolicy.ts   which size and quality to try next              pur
 core/image/quad.ts           the four corners, and when they are unusable    pure
 core/image/homography.ts     the warp from those corners to a square         pure
 core/image/levels.ts         colour correction from a white and a black dot  pure
+core/image/page.ts           the photo page's layout, read and printed       pure, data
+core/image/markers.ts        the four corner markers in a photo              pure
+core/image/pageFind.ts       the page from its markers, the square on it     pure
+core/image/pageShading.ts    the page's paper and greys → a colour fit       pure
+core/image/shading.ts        that fit applied to one pixel                   pure
 core/store/imagePlan.ts      file adds and deletes for a sync                pure
 core/store/photos.ts         bytes on the device (IndexedDB)                 no React
 core/store/photoLoader.ts    device first, then the repo, four at a time     no React, I/O injected
@@ -192,6 +198,27 @@ warp applies it as it writes each pixel. It refuses, with the reason, when the w
 clipped or the two are too close to measure a difference between
 ([ADR 0051](adr/0051-colour-correction-is-a-two-point-levels-fit.md)).
 
+**The photo page** does the placing for the person. It is a printed sheet
+([`public/photo-page.pdf`](../public/photo-page.pdf), linked from the editor) with a coded marker in
+each corner, a frame to lay the square in, and a row of black-ink greys. When the editor opens it
+runs `readPhotoPage` ([`core/image/pageFind.ts`](../src/core/image/pageFind.ts)) once, off the
+first paint, behind a "Looking for the photo page" line:
+
+- **Markers found** (three of the four are enough): the page's homography is fitted to their
+  corners ([ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md)), the
+  square is found inside the frame and its four corners go onto the handles - or the frame's, if no
+  square is found. A handle the person has already moved stays where they put it.
+- **Colour** comes from the page instead of the two dots: a flat field fitted to the paper round the
+  frame and a curve per channel from the greys, applied in the warp
+  ([ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md)). The White and
+  Black markers are not shown; the tick box is on by default and turns it off. If the page refuses
+  (glare, too little paper, unreadable greys) the reason is shown and the box falls back to the
+  two dots.
+- **No markers**: the editor is exactly as above, with a link to print the page.
+
+Detection only proposes. The handles can be dragged as always, and nothing is kept until "Use
+photo" ([ADR 0056](adr/0056-the-photo-page-is-drawn-from-the-layout-the-app-reads.md)).
+
 #### Three kinds of test for one feature
 
 The editor is where the `core/` rule pays for itself a second time, and the split is finer than
@@ -200,6 +227,7 @@ The editor is where the `core/` rule pays for itself a second time, and the spli
 | What | Where | Tested in | Why there |
 |---|---|---|---|
 | Which shapes are usable, the warp, the colour fit | `core/image/` | Node | Arithmetic on arrays of numbers. A chequerboard "photographed" at an angle is warped back and compared cell by cell. |
+| Finding the photo page, the square on it, its colour | `core/image/` | Node | The page is rendered from its own layout through a camera, a tinted uneven lamp, haze and noise, and what is found is checked against where it was put. |
 | Which marker moves, what the keys do, when Use is refused | `PhotoEditor.tsx` | jsdom, with `pixels.ts` replaced | Needs elements and events, but no real pixels. |
 | `getImageData`, `drawImage`, `putImageData` | `ui/photo/pixels.ts` | by hand, in a browser | jsdom has no canvas. Each function is one or two canvas calls around something already tested. |
 
@@ -591,10 +619,11 @@ Coverage is deliberately concentrated where a bug loses data rather than annoys 
 | `ui/__tests__/RefPicker.render.test.tsx` | the `ref` picker as a combobox: the roles and ids a screen reader follows, the arrow keys moving `aria-activedescendant`, Enter picking, the `pickerFields` line under an option (jsdom) |
 | `backup.test.ts` | the downloadable backup: each CSV as the next sync would write it with pending edits applied, unknown columns and project keys kept, the queue alongside |
 | `image.test.ts` | photo paths and renaming, the one-file-one-row check, the plan of file adds and deletes for each before/after pair, the device photo store and its sweep, the encode search against a fake encoder |
+| `photoPage.test.ts` | the printed photo page: the marker codes stay far apart, the least-squares homography, markers found the right way up, the page mapped to within a pixel straight on, tilted and upside down and with one marker covered, a bright, a pale textured and a turned, not-quite-square square found to within a twentieth of an inch, the frame offered for an empty page, the colour of a square the same under a warm lamp and cool light, and glare refused |
 | `imageWarp.test.ts` | the photo editor's arithmetic: which four corners are refused, the homography and its inverse, a chequerboard photographed at an angle coming back straight, and the colour correction - its targets, a tint removed, and the readings it refuses |
 | `buildData.test.ts` | the data check run on a small repo built in a temp folder: a pointer with no file, a file with no row, a file over the size limit |
 | `ui/__tests__/PhotoInput.render.test.tsx` | the photo control with the canvas stubbed: every picked file goes through the editor, the bytes are stored before the form hears the path, each replacement gets a new path, and the camera is offered only to a coarse pointer (jsdom) |
-| `ui/__tests__/PhotoEditor.render.test.tsx` | the corner-marking dialog with the canvas stubbed: dragging and arrow keys move a marker and stop at the picture's edge, crossed corners and a misplaced colour marker refuse with the reason, Use hands back the shape that is on screen (jsdom) |
+| `ui/__tests__/PhotoEditor.render.test.tsx` | the corner-marking dialog with the canvas stubbed: dragging and arrow keys move a marker and stop at the picture's edge, crossed corners and a misplaced colour marker refuse with the reason, Use hands back the shape that is on screen; on the photo page, the found corners and the page's colour fit are used, a corner already moved is kept, and a colour refusal falls back to the dots (jsdom) |
 | `photoLoader.test.ts` | fetching photos against a fake repo, store and clock: nothing without a token, the device before the network, four downloads at once, a withdrawn request leaving the queue, one download for two askers, the pause after a failure, a missing file not asked for twice at one commit |
 | `ui/__tests__/PhotoOrGlyph.render.test.tsx` | the glyph until a photo's bytes arrive and the photo after, the glyph and no request without a token, a request withdrawn when its row goes, no old photo under a new path, and what the record page says when a photo cannot be shown (jsdom) |
 | `prefs.test.ts` | device preferences read back from storage; a missing or unknown theme reads as "system", and prefs saved before colour correction existed read as off |

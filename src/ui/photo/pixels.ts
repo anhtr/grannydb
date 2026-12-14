@@ -1,5 +1,5 @@
 import { warpToSquare } from '../../core/image'
-import type { ChannelLuts, Pixels, Point, Quad } from '../../core/image'
+import type { ChannelLuts, Pixels, Point, Quad, Shading } from '../../core/image'
 import { context2d } from './decode'
 
 /**
@@ -53,16 +53,28 @@ export function paintLoupe(canvas: HTMLCanvasElement, source: HTMLCanvasElement,
 }
 
 /** Fill a square canvas with the part of the picture inside `quad`, straightened. */
-export function paintSquare(canvas: HTMLCanvasElement, pixels: Pixels, quad: Quad, luts?: ChannelLuts): void {
+export function paintSquare(
+  canvas: HTMLCanvasElement,
+  pixels: Pixels,
+  quad: Quad,
+  luts?: ChannelLuts,
+  shading?: Shading,
+): void {
   const size = canvas.width
-  context2d(canvas).putImageData(new ImageData(warpToSquare(pixels, quad, size, luts), size, size), 0, 0)
+  context2d(canvas).putImageData(new ImageData(warpToSquare(pixels, quad, size, luts, shading), size, size), 0, 0)
 }
 
 /** The same, as a new canvas `size` pixels square: what goes on to be encoded and stored. */
-export function straighten(pixels: Pixels, quad: Quad, size: number, luts?: ChannelLuts): HTMLCanvasElement {
+export function straighten(
+  pixels: Pixels,
+  quad: Quad,
+  size: number,
+  luts?: ChannelLuts,
+  shading?: Shading,
+): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
-  paintSquare(canvas, pixels, quad, luts)
+  paintSquare(canvas, pixels, quad, luts, shading)
   return canvas
 }

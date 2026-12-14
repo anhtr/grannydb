@@ -30,3 +30,11 @@ export {
   srgbToLinear,
   WHITE_TARGET,
 } from './levels'
+export type { FoundMarker } from './markers'
+export { findMarkers } from './markers'
+export type { FoundPage, PageResult, PhotoPageReading } from './pageFind'
+export { findPage, findSquare, readPhotoPage, windowQuad } from './pageFind'
+export type { ShadingResult } from './pageShading'
+export { pageShading, samplePage } from './pageShading'
+export type { Shading } from './shading'
+export { fitHomography, invert, multiply } from './homography'
