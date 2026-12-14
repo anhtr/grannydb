@@ -2,7 +2,7 @@ import { project } from './homography'
 import type { Homography } from './homography'
 import { BLACK_TARGET, linearToSrgb, sampleDisc, srgbToLinear, WHITE_TARGET } from './levels'
 import type { Pixels, Rgb } from './levels'
-import { PAPER_RADIUS, PAPER_SAMPLES, PATCH_RADIUS, PATCHES } from './page'
+import { PAPER_RADIUS, PAPER_SAMPLES, PATCH_RADIUS, PATCH_SEARCH, PATCHES, PAPER_SEARCH } from './page'
 import type { Point } from './quad'
 import { CURVE_MAX, CURVE_STEPS } from './shading'
 import type { Plane, Shading } from './shading'
@@ -43,14 +43,64 @@ const PAPER_OUTLIER = 0.06
 
 export type ShadingResult = { ok: true; shading: Shading } | { ok: false; reason: string }
 
-/** The mean colour, in linear light, of a disc of the page around `at`, of `radius` inches. */
-export function samplePage(pixels: Pixels, photoFromPage: Homography, at: Point, radius: number): Rgb {
+/**
+ * The colour of a flat area of the page near `at` (linear light): the mean of a disc `radius`
+ * across, placed where the photo is most even within `search` of where the homography puts it.
+ *
+ * The homography is a flat-page model, and a printout lying on a bed or a cushion is not flat. A
+ * patch read where the model says it is can come out half on the paper beside it, and a black patch
+ * read as a mix of black and white sends every dark colour in the photo to black. So each reading
+ * looks around for the most uniform place - the middle of the patch - instead of trusting the
+ * model to a fraction of an inch. Paper is uniform too, so a search no wider than the patch's own
+ * margin cannot wander off it onto the paper.
+ */
+export function samplePage(pixels: Pixels, photoFromPage: Homography, at: Point, radius: number, search = 0): Rgb {
   const centre = project(photoFromPage, at)
-  // The disc's size in the photo, from where a point `radius` away lands. Close enough to round
-  // for the small discs read here, whatever the perspective.
-  const edge = project(photoFromPage, { x: at.x + radius, y: at.y })
-  const pixelsRadius = Math.max(1, Math.round(Math.hypot(edge.x - centre.x, edge.y - centre.y)))
-  return sampleDisc(pixels, centre, pixelsRadius)
+  // Sizes in the photo, from where a point that far away lands. Close enough to round for the
+  // short distances used here, whatever the perspective.
+  const toPixels = (inches: number) => {
+    const edge = project(photoFromPage, { x: at.x + inches, y: at.y })
+    return Math.hypot(edge.x - centre.x, edge.y - centre.y)
+  }
+  const discRadius = Math.max(1, Math.round(toPixels(radius)))
+  const reach = Math.round(toPixels(search))
+  if (reach < 1) return sampleDisc(pixels, centre, discRadius)
+
+  const { data, width, height } = pixels
+  const step = Math.max(1, Math.round(discRadius / 6))
+  let best = centre
+  let bestScore = Infinity
+  for (let dy = -reach; dy <= reach; dy += step) {
+    for (let dx = -reach; dx <= reach; dx += step) {
+      if (dx * dx + dy * dy > reach * reach) continue
+      const cx = Math.round(centre.x - 0.5 + dx)
+      const cy = Math.round(centre.y - 0.5 + dy)
+      if (cx - discRadius < 0 || cy - discRadius < 0 || cx + discRadius >= width || cy + discRadius >= height) continue
+      // Spread of brightness over a sparse grid of the disc: enough to tell an edge from a flat.
+      let sum = 0
+      let sumSquares = 0
+      let count = 0
+      const grid = Math.max(1, Math.round(discRadius / 4))
+      for (let y = -discRadius; y <= discRadius; y += grid) {
+        for (let x = -discRadius; x <= discRadius; x += grid) {
+          if (x * x + y * y > discRadius * discRadius) continue
+          const i = ((cy + y) * width + cx + x) * 4
+          const value = data[i] + data[i + 1] + data[i + 2]
+          sum += value
+          sumSquares += value * value
+          count++
+        }
+      }
+      const spread = sumSquares / count - (sum / count) ** 2
+      // Of places equally even, the one nearest where the model put it.
+      const score = spread + (dx * dx + dy * dy) / (reach * reach)
+      if (score < bestScore) {
+        bestScore = score
+        best = { x: centre.x + dx, y: centre.y + dy }
+      }
+    }
+  }
+  return sampleDisc(pixels, best, discRadius)
 }
 
 export function pageShading(pixels: Pixels, photoFromPage: Homography, pageFromPhoto: Homography): ShadingResult {
@@ -59,7 +109,7 @@ export function pageShading(pixels: Pixels, photoFromPage: Homography, pageFromP
   // The paper, without any reading much darker than the rest: those are under the square or its shadow.
   const paper = PAPER_SAMPLES.filter((at) => inside(project(photoFromPage, at))).map((at) => ({
     at,
-    value: samplePage(pixels, photoFromPage, at, PAPER_RADIUS),
+    value: samplePage(pixels, photoFromPage, at, PAPER_RADIUS, PAPER_SEARCH),
   }))
   const brightness = (v: Rgb) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
   const sorted = paper.map((s) => brightness(s.value)).sort((a, b) => a - b)
@@ -91,7 +141,7 @@ export function pageShading(pixels: Pixels, photoFromPage: Homography, pageFromP
     .sort((a, b) => a.cmyk[3] - b.cmyk[3])
     .map((patch) => {
       const at = { x: patch.x, y: patch.y }
-      const value = samplePage(pixels, photoFromPage, at, PATCH_RADIUS)
+      const value = samplePage(pixels, photoFromPage, at, PATCH_RADIUS, PATCH_SEARCH)
       return {
         k: patch.cmyk[3],
         raw: value,

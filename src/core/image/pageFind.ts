@@ -91,9 +91,10 @@ function fitMarkers(markers: readonly FoundMarker[]) {
       }
     }
   })
-  // A sixth of a cell: well beyond what refining a corner leaves, well short of a misread marker.
+  // A sheet on a soft surface curls, and a curl bends the markers off one flat plane by several
+  // pixels; a marker misread as another is off by inches. Three-quarters of a cell sits between.
   const side = Math.hypot(markers[0].corners[1].x - markers[0].corners[0].x, markers[0].corners[1].y - markers[0].corners[0].y)
-  return { photoFromPage, worst, worstError, tolerance: Math.max(3, side / 36) }
+  return { photoFromPage, worst, worstError, tolerance: Math.max(3, side / 8) }
 }
 
 /** The frame on the page, as corners in the photo: where the square would be if it filled it. */

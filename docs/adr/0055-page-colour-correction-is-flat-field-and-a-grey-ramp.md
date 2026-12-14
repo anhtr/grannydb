@@ -92,6 +92,14 @@ refusal leaves the editor's ordinary two-dot correction available.
   no correction from greys undoes that. A yarn that throws a strong colour onto the paper around it
   tints the flat field slightly; the samples furthest from the plane are dropped for this reason.
   Glare on the square itself is not seen at all.
+- **Every reading looks for its patch.** The first real photo came out far too dark: the sheet was
+  lying on a bed, the flat-page fit put the grey row a tenth of an inch off, and the black patch was
+  read half on the paper beside it. Its reading came out far too light, so every colour
+  darker than that was sent to black. Each paper and patch reading now moves, within the patch's own
+  margin, to the most even spot near where the fit puts it - the middle of the patch - and reads a
+  smaller disc there (`samplePage`, `PATCH_SEARCH`). A test shifts the fit by up to 0.14 inch and
+  expects the same colours. The general lesson is the one behind **robust estimation**: a
+  measurement that one modelling error can move a long way should be found, not assumed.
 - **The greys must be black ink.** They are drawn as K-only (`0 0 0 k`). A printer that builds greys
   from colour inks gives a ramp with its own tint, which this removes as if it were the light's. The
   printed instructions ask for actual size, plain white paper, and the printer's colour adjustment

@@ -4,6 +4,25 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.68, the photo page on a sheet that is not lying flat
+
+**App**
+- **Squares photographed on the photo page could come out far too dark.** On a sheet lying on
+  something soft, the grey patches sit a little off where a flat page would put them, and the black
+  patch could be read half on the paper beside it. Every dark colour then went to black. Each patch
+  and paper reading now finds the even middle of its patch nearby, so a curled sheet reads the same
+  as a flat one ([ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md)).
+- **A curled sheet is no longer refused** as "markers do not line up". The markers may now be off
+  one flat plane by three-quarters of a cell, not a sixth
+  ([ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md)).
+
+**Under the hood**
+- `samplePage` takes a search distance and reads the most even disc within it; `page.ts` gains
+  `PAPER_SEARCH` and `PATCH_SEARCH`, and `PATCH_RADIUS` shrinks from 0.3 to 0.2 of a patch so the
+  disc can move and stay inside.
+- `fitMarkers` tolerance: `side / 8` instead of `side / 36`.
+- `photoPage.test.ts`: a fit shifted by up to 0.14 inch gives the same colours as the true one.
+
 ## 2026-12-14 - v0.1.67, the photo page
 
 **A printable page to photograph squares on, which the app reads by itself.** Lay a square in the

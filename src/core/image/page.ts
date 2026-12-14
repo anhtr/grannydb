@@ -148,4 +148,12 @@ export const PAPER_SAMPLES: readonly Point[] = (() => {
 
 /** Radius of the disc read at each paper point and in the middle of each patch, in inches. */
 export const PAPER_RADIUS = 0.07
-export const PATCH_RADIUS = PATCH_SIZE * 0.3
+export const PATCH_RADIUS = PATCH_SIZE * 0.2
+
+/**
+ * How far from its place on a flat page each reading may move to find even ground, in inches. A
+ * patch's disc can move this far and still be inside the patch, so a sheet that curls by up to
+ * about a quarter of a patch is still read right.
+ */
+export const PAPER_SEARCH = 0.06
+export const PATCH_SEARCH = 0.12

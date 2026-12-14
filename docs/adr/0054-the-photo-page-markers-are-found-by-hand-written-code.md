@@ -89,9 +89,16 @@ so a code cannot be edited into a weaker one unnoticed.
 - **The page is only a starting place.** What it finds goes into the corner editor's handles; the
   person can move them, and nothing is kept until they press Use. A wrong detection costs a drag,
   not a bad photo.
-- **What it does not handle.** A page that is not flat (a curl at the edge bends the markers off the
-  homography and they are dropped as disagreeing), a marker in deep shadow or glare, and a printout
-  mirrored by the printer. Motion blur that smears the code cells is a retake. Detection that
+- **A page that is not flat is fitted anyway.** The first real photo, of a sheet lying on a bed,
+  had markers up to 9 pixels off any one flat plane, against a tolerance of a sixth of a cell
+  (about 6 pixels), and a downscaled copy of it failed the fit outright. The tolerance is now
+  three-quarters of a cell: a curl is still far less than that, and a marker misread as another is
+  off by inches. What a flat-page fit gets slightly wrong is then left to the readings that depend
+  on it, which look for the patch they want instead of trusting the fit
+  ([ADR 0055](0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md)) - and to the corner
+  handles.
+- **What it does not handle.** A marker in deep shadow or glare, and a printout mirrored by the
+  printer. Motion blur that smears the code cells is a retake. Detection that
   fails says how many markers it saw and leaves the corners where they always started.
 - **The project owns more numerical code**, which fails quietly. The marker tests and the
   rendered-photo tests are what stand in for a library's years of bug reports.

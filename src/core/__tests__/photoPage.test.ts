@@ -7,6 +7,7 @@ import {
   homography,
   invert,
   linearToSrgb,
+  multiply,
   pageShading,
   project,
   readPhotoPage,
@@ -417,6 +418,25 @@ describe('colour from the page', () => {
     const warm = red(straightened(LAMP, TILTED))
     const cool = red(straightened(WINDOW_LIGHT, UPSIDE_DOWN))
     warm.forEach((v, c) => expect(Math.abs(v - cool[c])).toBeLessThanOrEqual(3))
+  })
+
+  it('reads the patches right on a sheet that is not lying flat', () => {
+    // A curled sheet puts the grey row a little off where a flat-page fit expects it. Read there,
+    // the black patch came out half paper and every dark colour went to black.
+    const shot = photograph(W, H, TILTED, LAMP, SQUARE)
+    const found = findPage(shot)
+    if (!found.ok) throw new Error(found.reason)
+    const quad = findSquare(shot, found.page)!
+    const colours = (dx: number, dy: number) => {
+      const photoFromPage = multiply(found.page.photoFromPage, [1, 0, dx, 0, 1, dy, 0, 0, 1])
+      const shading = pageShading(shot, photoFromPage, invert(photoFromPage)!)
+      if (!shading.ok) throw new Error(shading.reason)
+      return red(warpToSquare(shot, quad, size, undefined, shading.shading))
+    }
+    const flat = colours(0, 0)
+    for (const [dx, dy] of [[0, 0.14], [0.12, -0.08], [-0.1, 0.1]]) {
+      colours(dx, dy).forEach((v, c) => expect(Math.abs(v - flat[c])).toBeLessThanOrEqual(3))
+    }
   })
 
   it('refuses a photo where the paper has burnt out to white', () => {

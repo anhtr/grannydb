@@ -61,6 +61,7 @@ If you already know these ideas from data engineering, here is where each one sh
 | Fiducial markers | Four coded squares that let the app find the printed photo page — [ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md) |
 | Integral image (summed-area table) | The markers' adaptive threshold, each local average in four lookups — [ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md) |
 | Least squares, outlier rejection | Sixteen marker corners fitted at once, a disagreeing marker dropped — [ADR 0054](adr/0054-the-photo-page-markers-are-found-by-hand-written-code.md) |
+| Robust estimation | Each patch reading finds the patch's even middle instead of trusting a flat-page fit — [ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md) |
 | Flat-field correction | The page's own margin as the evenly lit target — [ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md) |
 | Single source of truth (generated artefact) | The photo page PDF drawn from the layout the detector reads — [ADR 0056](adr/0056-the-photo-page-is-drawn-from-the-layout-the-app-reads.md) |
 | Morphological closing | Bridging a lacy square's holes before taking its outline — [ADR 0056](adr/0056-the-photo-page-is-drawn-from-the-layout-the-app-reads.md) |
