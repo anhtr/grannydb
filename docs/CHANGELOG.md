@@ -4,6 +4,21 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.62, an error message instead of a blank page
+
+**App**
+- When a screen fails to draw, it now says so, with the error's message, a **Reload** button and,
+  once the data has loaded, **Download backup** for this device's data and unsynced edits. Before,
+  React's response to the failure was to remove the whole page, leaving only the background colour,
+  which is what a phone showed with no way to tell why.
+- A failure on one screen leaves the nav working, so the other screens, Settings among them, can
+  still be opened.
+
+**Under the hood**
+- Two error boundaries, `app/ErrorBoundary.tsx`: one around the screen in `App`, keyed by route, and
+  one around `App` in `main.tsx` ([ADR 0044](adr/0044-error-boundaries-around-the-screen-and-the-app.md),
+  [05](05-app-architecture.md#when-rendering-fails)).
+
 ## 2026-11-10 - v0.1.61, Settings: version, theme and a backup to download
 
 **App**

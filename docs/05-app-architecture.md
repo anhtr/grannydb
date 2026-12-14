@@ -152,6 +152,32 @@ minute old ([`refresh.ts`](../src/core/store/refresh.ts),
 into their own state and write the copy back. `RecordForm` keeps only the fields that were edited
 and reads everything else from `data` on each render, so `save` receives the edited fields alone.
 
+## When rendering fails
+
+An uncaught error during a React render does not break one component; React 19 unmounts the whole
+root. Here that means a blank page in the background colour, with nothing to say why, and on a
+phone no console to look in. Worse, the edits that have not synced yet live in that device's storage
+alone, and Settings → Download backup, the way to get them out, is on a screen that is now gone.
+
+So the tree has two error boundaries ([`app/ErrorBoundary.tsx`](../src/app/ErrorBoundary.tsx),
+[ADR 0044](adr/0044-error-boundaries-around-the-screen-and-the-app.md)), the React form of *fault
+isolation*: a failure is caught at a known edge and kept from spreading past it.
+
+- **Around the screen**, in `App`, keyed by the route. A crash on one screen replaces only that
+  screen; the status bar and the nav stay, and tapping another tab mounts a fresh boundary, so the
+  rest of the app (Settings and its backup above all) is still reachable.
+- **Around `App`**, in [`main.tsx`](../src/main.tsx), the last resort for a crash in the nav, the
+  status bar or the app's own hooks.
+
+Either one shows the error's name and message, a Reload button, and, once data has loaded, a
+Download backup button that builds the same document Settings does from `appStore.getState()`. The
+fallback deliberately uses no store hooks and no shared components beyond markup and class names:
+it is drawn because something else could not be, so it leans on as little of the app as it can.
+
+What this costs: a boundary catches render errors only. A rejected promise or a throw in an event
+handler is not a render error and still goes to the console, which is the right place for it,
+because neither leaves the page blank.
+
 ## Routing
 
 Hash-based, ~50 lines in [`app/router.ts`](../src/app/router.ts), no dependency.

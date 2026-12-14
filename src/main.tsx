@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
+import { ErrorBoundary } from './app/ErrorBoundary'
 import { applyTheme } from './app/theme'
 import { loadPrefs } from './core/prefs'
 import { appStore } from './core/store'
@@ -22,6 +23,10 @@ appStore.subscribe(() => {
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {/* The last resort, for a crash outside any one screen. Without it React unmounts everything and
+        the page is left blank, with no message and no way to save unsynced edits (ADR 0044). */}
+    <ErrorBoundary whole>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

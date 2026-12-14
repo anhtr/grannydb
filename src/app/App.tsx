@@ -21,6 +21,7 @@ import { useAppState } from './hooks'
 import { matchRoute, useRoute } from './router'
 import { applyUpdate, registerServiceWorker } from './serviceWorker'
 import { watchInstall } from './install'
+import { ErrorBoundary } from './ErrorBoundary'
 
 /**
  * Feature screens that are not just "a table".
@@ -71,7 +72,11 @@ export function App() {
     <div className="mx-auto flex min-h-dvh max-w-2xl flex-col">
       {/* Before <Screen> so its reset runs first and a list can put back its own position after it. */}
       <ScrollToTop path={path} />
-      <Screen path={path} />
+      {/* Keyed by route: a crash stays on the screen that crashed, and moving to another screen mounts
+          a fresh boundary, so the nav below is always a way out. */}
+      <ErrorBoundary key={path}>
+        <Screen path={path} />
+      </ErrorBoundary>
       {/* One sticky footer: the nav, with the status line riding directly above it. Two separate
           sticky elements would overlap by the safe-area inset on a phone with a home indicator. */}
       <div ref={footerRef} className="sticky bottom-0 z-30">
