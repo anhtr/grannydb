@@ -4,6 +4,19 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.69, the photo page keeps black ink a dark grey
+
+**App**
+- **Photos on the photo page are no longer more contrasty than the page looks.** The black patch was
+  corrected to near black, but black ink on office paper is a dark grey. It now goes to about 4% of
+  the paper's brightness, which is what plain and ColorLok paper reach, and dark yarns come out
+  lighter to match ([ADR 0055](adr/0055-page-colour-correction-is-flat-field-and-a-grey-ramp.md)).
+
+**Under the hood**
+- `pageShading.ts`: `INK_REFLECTANCE` (0.04) sets the black patch's target, in place of
+  `BLACK_TARGET`. The two-dot correction is unchanged.
+- `photoPage.test.ts`: the expected colours use the same target.
+
 ## 2026-12-14 - v0.1.68, the photo page on a sheet that is not lying flat
 
 **App**

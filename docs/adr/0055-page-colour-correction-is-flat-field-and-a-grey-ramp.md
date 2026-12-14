@@ -59,8 +59,9 @@ and the photo page does better with the same inputs.
    here the blank target is the margin of the page itself, in the same photo.
 2. **Grey ramp.** The ten black-ink greys, after the flat field, give each channel a curve from the
    darkest patch to the paper. Each channel is mapped so that every grey lands where its own
-   brightness says it should, on the same scale as ADR 0051's targets (black ink at 32, paper at
-   240). Ten points instead of two fit a camera's tone curve, which is not a straight line, and make
+   brightness says it should: the paper at ADR 0051's white (240), and the black patch at what
+   black ink on office paper really reflects, about 4% of the paper (`INK_REFLECTANCE`, about 52
+   out of 255). Ten points instead of two fit a camera's tone curve, which is not a straight line, and make
    every grey neutral on the way, not just the ends.
 3. **Applied in the warp.** The page-to-photo mapping already tells the warp where each output pixel
    came from on the page, so it divides by the plane at that point and looks up the curve as it
@@ -107,6 +108,14 @@ refusal leaves the editor's ordinary two-dot correction available.
 - **On by default on the page.** There, the correction is on unless the person unticks it,
   because the page exists to make it possible. Off the page, `Prefs.correctColours` decides, as
   before.
+- **Black ink is a dark grey, not black.** The first version sent the black patch to ADR 0051's
+  black (32), as a two-dot correction does with a dot it cannot know the true darkness of. But
+  solid black on plain office paper reflects 3 to 5% of what the paper does (an optical density of
+  1.3 to 1.5), which lands between 44 and 58. Sending it to 32 made every photo more contrasty than the page
+  looks. The black patch now goes to 4% of the paper. That is still a fixed target, not the
+  photo's own reading, on purpose: the reading includes haze, which differs from photo to photo,
+  and a fixed target is what keeps two photos of the same yarn alike. If the owner's printer lays
+  a lighter or darker black, every photo's darks are off by the same small amount.
 
 ## References
 

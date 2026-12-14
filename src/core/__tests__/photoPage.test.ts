@@ -13,9 +13,9 @@ import {
   readPhotoPage,
   srgbToLinear,
   warpToSquare,
-  BLACK_TARGET,
   WHITE_TARGET,
 } from '../image'
+import { INK_REFLECTANCE } from '../image/pageShading'
 import type { Homography, Pixels, Point, Quad } from '../image'
 import { MARKER_CELL, MARKER_CELLS, MARKERS, PAGE_HEIGHT, PAGE_WIDTH, PATCH_SIZE, PATCHES, WINDOW } from '../image/page'
 
@@ -248,15 +248,11 @@ function meanAt(rgba: Uint8ClampedArray, size: number, cx: number, cy: number, r
   return sum.map((s) => linearToSrgb(s / n))
 }
 
-/** What the correction should turn a reflectance into: paper to white, black ink to black, straight between. */
+/** What the correction should turn a reflectance into: paper to white, the ink to dark grey, straight between. */
 function expected(colour: Rgb): number[] {
-  const black = INK
-  return colour.map((v, c) => {
-    const relative = v / PAPER[c]
-    return linearToSrgb(
-      srgbToLinear(BLACK_TARGET) + ((relative - black) / (1 - black)) * (srgbToLinear(WHITE_TARGET) - srgbToLinear(BLACK_TARGET)),
-    )
-  })
+  const white = srgbToLinear(WHITE_TARGET)
+  const black = white * INK_REFLECTANCE
+  return colour.map((v, c) => linearToSrgb(black + ((v / PAPER[c] - INK) / (1 - INK)) * (white - black)))
 }
 
 describe('marker codes', () => {

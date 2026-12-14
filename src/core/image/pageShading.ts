@@ -1,6 +1,6 @@
 import { project } from './homography'
 import type { Homography } from './homography'
-import { BLACK_TARGET, linearToSrgb, sampleDisc, srgbToLinear, WHITE_TARGET } from './levels'
+import { linearToSrgb, sampleDisc, srgbToLinear, WHITE_TARGET } from './levels'
 import type { Pixels, Rgb } from './levels'
 import { PAPER_RADIUS, PAPER_SAMPLES, PATCH_RADIUS, PATCH_SEARCH, PATCHES, PAPER_SEARCH } from './page'
 import type { Point } from './quad'
@@ -37,6 +37,14 @@ import type { Plane, Shading } from './shading'
 
 /** As in `levels.ts`: a white this bright has clipped, and its true level is unknown. */
 const CLIPPED = 250
+
+/**
+ * How much light solid black ink sends back, as a share of what the paper does. Office printers on
+ * plain or ColorLok paper reach an optical density of about 1.3 to 1.5 in black, which is 3 to 5%.
+ * It is an assumption about the printout, not a measurement: where it is wrong the darks of every
+ * photo are off by the same amount, so they still agree with each other.
+ */
+export const INK_REFLECTANCE = 0.04
 const MIN_SPAN = 0.1
 /** A paper reading this far off the plane is a shadow or a stray thread, and is left out of the fit. */
 const PAPER_OUTLIER = 0.06
@@ -168,10 +176,12 @@ export function pageShading(pixels: Pixels, photoFromPage: Homography, pageFromP
   }
   if (ladder.length < 5) return { ok: false, reason: 'Too few of the grey patches could be read. Check nothing lies across them.' }
 
-  // Where each step is sent: its own brightness, rescaled so the black patch lands on the same
-  // target as the two-dot correction's black dot, and the paper on its white.
+  // Where each step is sent: its own brightness, rescaled so the paper lands on the two-dot
+  // correction's white and the black patch on what black ink on office paper really is - a dark
+  // grey, not black. The rescaling takes out the haze that lifts the darks of one photo more than
+  // another; the ink's own level keeps the contrast the eye sees on the page.
   const whiteTarget = srgbToLinear(WHITE_TARGET)
-  const blackTarget = srgbToLinear(BLACK_TARGET)
+  const blackTarget = whiteTarget * INK_REFLECTANCE
   const blackBrightness = brightness(ladder[ladder.length - 1].relative)
   const targets = ladder.map(
     (step) => blackTarget + ((brightness(step.relative) - blackBrightness) / (1 - blackBrightness)) * (whiteTarget - blackTarget),
