@@ -4,6 +4,25 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-14 - v0.1.66, updates no longer leave a blank page
+
+**App**
+- **Accepting an update could leave the installed app opening to a blank page.** The new service
+  worker could store the previous build's page, which asks for JS and CSS the new deploy no longer
+  has. It now fetches every file it precaches from the network. If any file fails, the update does
+  not install, and the current version keeps running until the deploy is complete
+  ([ADR 0053](adr/0053-precache-past-the-http-cache.md)).
+- A phone already stuck on a blank page recovers by itself: once every window of the app has been
+  closed, the next launch picks up this version. Clearing the site's data also works.
+
+**Under the hood**
+- `src/sw/sw.js`: the install fetches each `PRECACHE` path with `cache: 'reload'`, throws on a
+  response that is not `ok`, and `put`s them all once every one has arrived, instead of calling
+  `cache.addAll`. `addAll` went through the browser's HTTP cache, and Pages serves files with
+  `max-age=600` ([operations](06-operations.md#the-pipeline)).
+- `sw.test.ts`: the fake cache has `put`, the fake fetch records its options, and two new tests
+  check that every install fetch uses `reload` and that a 404 on the CSS rejects the install.
+
 ## 2026-12-14 - v0.1.65, photos: a photo per square
 
 Last of three changes for a photo per square (issue #8), and the one that switches it on. **Squares

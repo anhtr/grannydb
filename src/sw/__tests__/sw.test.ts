@@ -25,10 +25,16 @@ const PRECACHE = [
 
 type Handler = (event: Record<string, unknown>) => void
 
+interface FakeResponse {
+  ok: boolean
+  status: number
+  body: string
+}
+
 class FakeCache {
   entries = new Map<string, string>()
-  addAll(urls: string[]): Promise<void> {
-    for (const url of urls) this.entries.set(url, `body:${url}`)
+  put(key: string, response: FakeResponse): Promise<void> {
+    this.entries.set(key, response.body)
     return Promise.resolve()
   }
   match(key: string): Promise<string | undefined> {
@@ -36,7 +42,10 @@ class FakeCache {
   }
 }
 
-function load() {
+/**
+ * `status` overrides the answer for a path (200 otherwise), to stand in for a deploy caught halfway.
+ */
+function load(options: { status?: Record<string, number> } = {}) {
   const source = readFileSync('src/sw/sw.js', 'utf8')
     .replaceAll('__VERSION__', 'testversion')
     .replaceAll('__PRECACHE__', JSON.stringify(PRECACHE))
@@ -74,7 +83,18 @@ function load() {
     skipWaiting: () => Promise.resolve(),
   }
 
-  new Function('self', 'caches', 'fetch', 'URL', source)(self, caches, () => 'network', URL)
+  // The install fetches with an init and wants a response; the fetch handler's fall-through passes
+  // only the request, and the tests just need to see that it went to the network.
+  const fetched: { path: string; init: RequestInit }[] = []
+  const fakeFetch = (input: unknown, init?: RequestInit): unknown => {
+    if (!init) return 'network'
+    const path = String(input)
+    fetched.push({ path, init })
+    const status = options.status?.[path] ?? 200
+    return Promise.resolve({ ok: status >= 200 && status < 300, status, body: `body:${path}` })
+  }
+
+  new Function('self', 'caches', 'fetch', 'URL', source)(self, caches, fakeFetch, URL)
 
   const dispatch = async (type: string, event: Record<string, unknown> = {}): Promise<void> => {
     const waits: Promise<unknown>[] = []
@@ -94,7 +114,7 @@ function load() {
     return String(await answer)
   }
 
-  return { dispatch, handle, stores, claimed: () => claimed }
+  return { dispatch, handle, stores, fetched, claimed: () => claimed }
 }
 
 describe('the service worker', () => {
@@ -108,6 +128,17 @@ describe('the service worker', () => {
   it('precaches the shell and nothing else', () => {
     const cache = sw.stores.get('grannydb-testversion')
     expect([...(cache?.entries.keys() ?? [])]).toEqual(PRECACHE)
+  })
+
+  it('fetches every precached file past the HTTP cache, so a new worker cannot keep an old page', () => {
+    expect(sw.fetched.map((f) => f.path)).toEqual(PRECACHE)
+    for (const { init } of sw.fetched) expect(init.cache).toBe('reload')
+  })
+
+  it('fails the install when a file is missing, leaving the old worker in charge', async () => {
+    const half = load({ status: { [`${BASE}assets/index-def456.css`]: 404 } })
+    await expect(half.dispatch('install')).rejects.toThrow(/index-def456\.css.*404/)
+    expect([...(half.stores.get('grannydb-testversion')?.entries.keys() ?? [])]).toEqual([])
   })
 
   it('drops older caches on activate, since asset names are content-hashed', async () => {

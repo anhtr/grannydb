@@ -102,7 +102,7 @@ Three ideas carry the design, each with its own page:
 | Stack | React + TS + Vite + Tailwind, hash routing | [0007](adr/0007-stack-and-hash-routing.md) |
 | Repo layout | One public repo; data location is config | [0008](adr/0008-single-repo-with-configurable-data-location.md) |
 | Offline reads | Last-known-good snapshot on the device | [0026](adr/0026-last-known-good-snapshot-for-offline-reads.md) |
-| Offline install | Hand-written service worker, shell only | [0027](adr/0027-hand-written-service-worker-and-install.md) |
+| Offline install | Hand-written service worker, shell only, precached past the HTTP cache | [0027](adr/0027-hand-written-service-worker-and-install.md), [0053](adr/0053-precache-past-the-http-cache.md) |
 | When to sync | On its own once there is a connection, debounced; opt-out per device | [0032](adr/0032-sync-automatically-when-there-is-a-connection.md) |
 | Project start date & target | Synced data in `project.json`, edited via the queue | [0028](adr/0028-project-settings-as-a-synced-json-document.md) |
 | Photos | JPEG files in the repo, about 100 KB each, under paths that are never rewritten | [0045](adr/0045-photos-are-files-in-the-repo.md), [0046](adr/0046-photo-paths-are-immutable.md) |

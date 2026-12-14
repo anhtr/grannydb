@@ -18,8 +18,26 @@ const CACHE = `grannydb-${VERSION}`
 const PRECACHE = __PRECACHE__
 const SHELL = PRECACHE[0] // the based index.html, always first
 
+// Not `cache.addAll(PRECACHE)`: that fetches through the browser's HTTP cache, and Pages serves
+// index.html with max-age=600. A worker installed within ten minutes of a deploy could precache the
+// *previous* build's index.html, which points at JS and CSS this deploy no longer has - and every
+// later launch would then open a blank page. `cache: 'reload'` goes to the network every time and
+// refreshes the HTTP cache on the way back. Nothing is put until every file has arrived intact, so
+// a site caught half-deployed fails the install and the old worker stays in charge (ADR 0053).
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)))
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE)
+      const responses = await Promise.all(
+        PRECACHE.map(async (path) => {
+          const response = await fetch(path, { cache: 'reload' })
+          if (!response.ok) throw new Error(`precache ${path}: HTTP ${response.status}`)
+          return response
+        }),
+      )
+      await Promise.all(PRECACHE.map((path, i) => cache.put(path, responses[i])))
+    })(),
+  )
 })
 
 self.addEventListener('activate', (event) => {
