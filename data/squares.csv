@@ -99,7 +99,7 @@ S096,done,,,2026-08-25,,D69,"Less rounds, two colors only.",Y90,Y82,,,,
 S097,done,,,2026-08-26,,D70,"Two colors only, omit final 1sc round and the round before is hdc instead of dc.",Y90,Y61,,,,
 S098,done,,,2026-08-26,,D71,Single color only.,Y84,,,,,
 S099,done,,,2026-08-26,,D72,"Two colors only ",Y84,Y17,,,,
-S100,done,,,2026-08-27,,D73,"Border same color as inside, padded 2 sides with dc to get correct size.",Y109,Y07;Y04,,,,
+S100,done,,,2026-08-27,,D73,"Border same color as inside, padded 2 sides with dc to get correct size.",Y109,Y07;Y04,,,,data/images/squares/S100-17f8809923c0.jpg
 S101,done,,,2026-08-27,,D74,Single color background only,Y109,Y07;Y133,,,,
 S102,done,,,2026-08-28,,D75,"Puff of 3 instead of 4. ",Y89,,,,,
 S103,done,,,2026-08-28,,D76,Add extra border rounds (dc+ch and dc),Y77,,,,,
