@@ -4,6 +4,21 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-15 - v0.1.70, no more empty squares from a double tap
+
+**App**
+- **A new square, design or any other record is no longer saved empty.** The "New …" button on a
+  list sits on the phone screen exactly where "Save" sits on the form it opens, so a quick double
+  tap opened the form and saved it in one go, as a row holding only its defaults (S311 on 13 Dec,
+  S313 on 14 Dec). Save on a new form that nothing has been filled in on now says so instead of
+  saving.
+
+**Under the hood**
+- `RecordForm.tsx`: `onSave` returns early, with a warning toast, for a new record whose draft
+  still equals its defaults.
+- `RecordForm.render.test.tsx`: Save on an untouched new square writes nothing, and writes once a
+  field is filled in.
+
 ## 2026-12-14 - v0.1.69, the photo page keeps black ink a dark grey
 
 **App**

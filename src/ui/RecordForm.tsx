@@ -138,6 +138,15 @@ export function RecordForm({ table, id }: { table: string; id?: string }) {
   }
 
   const onSave = async () => {
+    // A new record nobody has filled in is not saved. On a phone the "New …" button on the list sits
+    // where Save sits on this form, so a double tap on it opens the form and saves it in one go, as a
+    // row holding nothing but its defaults. Nothing a person means to keep looks like that, and the id
+    // it would take is never given out again.
+    if (!existing && !unsaved.current) {
+      notify(`Fill in something before saving this ${schema.labelSingular.toLowerCase()}`, { tone: 'warn' })
+      return
+    }
+
     const found: Record<string, string> = {}
     for (const field of schema.fields) {
       const message = validateValue(
@@ -161,7 +170,7 @@ export function RecordForm({ table, id }: { table: string; id?: string }) {
 
     setSaving(true)
     // Save on an untouched form queues nothing, so it should not claim to have saved anything.
-    const changed = !existing || unsaved.current
+    const changed = unsaved.current
     try {
       // A new record is written whole, defaults included; an existing one only where it was edited.
       const values = existing ? (edits ?? {}) : { ...current }

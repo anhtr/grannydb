@@ -519,7 +519,10 @@ Three components in `ui/` serve every table:
   including referential integrity, sticky save bar.
   On a table with `statusDates`, changing the status goes through `changeStatus` (date the new
   status, clear later ones) and save also checks `statusDateIssues`; quick-create does the same.
-  A save that fails validation scrolls to and focuses the first field with an error. Leaving with
+  A save that fails validation scrolls to and focuses the first field with an error. A new record
+  with nothing filled in is not saved at all: the list's "New …" button floats where the form's Save
+  floats, so a double tap on it used to open the form and save a row of bare defaults, taking an id
+  that is never handed out again. Leaving with
   unsaved edits asks first: in-app navigation goes through a guard the form installs with
   `setLeaveGuard` (`app/router.ts`), and closing or reloading the tab through `beforeunload`. "Unsaved"
   includes a half-filled inline "+ New …" form, which reports itself to the record form through
