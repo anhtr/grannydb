@@ -137,7 +137,26 @@ export function RecordForm({ table, id }: { table: string; id?: string }) {
     })
   }
 
-  const onSave = async () => {
+  const onSave = async (form: HTMLFormElement) => {
+    // An inline "+ New …" with something typed in it is not saved past. Saving the record would leave
+    // the page and lose it, or, when the leave guard keeps you here, save the record without it and
+    // quietly move this form on to the next id, so the record you finish ends up as a second one.
+    // Enter is meant to be kept inside that inline form (see `QuickCreate`), but Android's keyboard
+    // can send its Go key as a key the browser does not call Enter, and the browser submits this
+    // form instead. A submit from inside it adds the new row, as Enter would; any other waits for it.
+    if (dirtyDrafts.current.size > 0) {
+      const focused = document.activeElement
+      const inside = focused instanceof Element ? focused.closest<HTMLElement>('[data-quick-create]') : null
+      if (inside && form.contains(inside)) {
+        inside.querySelector<HTMLButtonElement>('[data-quick-create-add]')?.click()
+        return
+      }
+      const pending = form.querySelector<HTMLElement>('[data-quick-create]')
+      notify(`Add the new ${pending?.dataset.quickCreate ?? 'row'} first, or cancel it`, { tone: 'warn' })
+      pending?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      return
+    }
+
     // A new record nobody has filled in is not saved. On a phone the "New …" button on the list sits
     // where Save sits on this form, so a double tap on it opens the form and saves it in one go, as a
     // row holding nothing but its defaults. Nothing a person means to keep looks like that, and the id
@@ -196,7 +215,7 @@ export function RecordForm({ table, id }: { table: string; id?: string }) {
         className="pb-28"
         onSubmit={(e) => {
           e.preventDefault()
-          void onSave()
+          void onSave(e.currentTarget)
         }}
       >
         <div className="mx-4 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">

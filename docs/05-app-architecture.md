@@ -520,9 +520,13 @@ Three components in `ui/` serve every table:
   On a table with `statusDates`, changing the status goes through `changeStatus` (date the new
   status, clear later ones) and save also checks `statusDateIssues`; quick-create does the same.
   A save that fails validation scrolls to and focuses the first field with an error. A new record
-  with nothing filled in is not saved at all: the list's "New …" button floats where the form's Save
-  floats, so a double tap on it used to open the form and save a row of bare defaults, taking an id
-  that is never handed out again. Leaving with
+  with nothing filled in is not saved at all, since a row of bare defaults takes an id that is never
+  handed out again. Nor is any record while an inline "+ New …" form has something typed in it: a
+  submit from inside that form adds its row instead (Android's keyboard can send Go as a key the
+  browser does not report as Enter, so `QuickCreate`'s own Enter handler never sees it and the browser
+  submits the record's form), and any other submit waits with a note. Without this the record was
+  saved without its design, the leave guard kept you on the form, and the form, now numbered from the
+  data that held the first save, saved the finished record as a second one. Leaving with
   unsaved edits asks first: in-app navigation goes through a guard the form installs with
   `setLeaveGuard` (`app/router.ts`), and closing or reloading the tab through `beforeunload`. "Unsaved"
   includes a half-filled inline "+ New …" form, which reports itself to the record form through
@@ -619,6 +623,7 @@ Coverage is deliberately concentrated where a bug loses data rather than annoys 
 | `sw/__tests__/sw.test.ts` | the service worker in a fake worker global: what it precaches, what it serves, and that a cross-origin request is never intercepted |
 | `bulk.test.ts` | the bulk-edit plan: per-row field diffs, status dates filled from the chosen day, rows skipped with the rule they would break |
 | `ui/__tests__/BulkEdit.render.test.tsx` | the bulk-edit dialog mounted on the fixture data: the preview shown is the plan queued, one field-level operation per row (jsdom) |
+| `ui/__tests__/RecordForm.render.test.tsx` | Save on a new record: nothing saved when untouched, or while an inline "+ New …" holds a draft; a submit from inside that draft adds the draft's row instead (jsdom) |
 | `ui/__tests__/RefPicker.render.test.tsx` | the `ref` picker as a combobox: the roles and ids a screen reader follows, the arrow keys moving `aria-activedescendant`, Enter picking, the `pickerFields` line under an option (jsdom) |
 | `backup.test.ts` | the downloadable backup: each CSV as the next sync would write it with pending edits applied, unknown columns and project keys kept, the queue alongside |
 | `image.test.ts` | photo paths and renaming, the one-file-one-row check, the plan of file adds and deletes for each before/after pair, the device photo store and its sweep, the encode search against a fake encoder |

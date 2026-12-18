@@ -4,6 +4,26 @@ What changed and when. One entry per shipped change, newest first.
 
 Update this in the same commit as the change, not afterwards. See [README](README.md#keeping-these-current).
 
+## 2026-12-18 - v0.1.71, one new square no longer becomes two
+
+**App**
+- **Finishing one new square no longer leaves a second, half-filled one behind** (S311 on 13 Dec,
+  S313 on 14 Dec, S318 on 18 Dec). With a design half-typed in the inline "+ New design", the
+  keyboard's Go key on Android could reach the square's form instead of the design's. The square
+  was saved as it stood, without its design; the "discard changes?" guard then kept the form open,
+  and the form, quietly renumbered to the next id, saved the finished square as a new one. A submit
+  from inside the new design now adds the design, and Save waits, with a note, until the new design
+  is added or cancelled. v0.1.70 put this down to a double tap; that was wrong, though its rule that
+  an untouched new form is not saved stays.
+
+**Under the hood**
+- `RecordForm.tsx`: `onSave` refuses while `DraftReporterContext` reports a dirty inline draft, and
+  routes a submit whose focus is inside one to that draft's Add button.
+- `fields.tsx`: `QuickCreate` marks its box `data-quick-create` and its Add button
+  `data-quick-create-add`, so the record form can find them.
+- `RecordForm.render.test.tsx`: both paths, submitting straight through `requestSubmit` as the
+  Android keyboard does.
+
 ## 2026-12-15 - v0.1.70, no more empty squares from a double tap
 
 **App**

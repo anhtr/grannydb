@@ -229,6 +229,8 @@ function QuickCreate({ refTable, onCreated }: { refTable: string; onCreated: (id
   return (
     <div
       className="space-y-2 rounded-xl border border-line bg-paper p-2"
+      // How the record form around it finds a half-made row before it saves (see `RecordForm`).
+      data-quick-create={schema.labelSingular.toLowerCase()}
       // This sits inside the record's own form, so Enter in one of its boxes would save the record
       // and drop the half-made design. Here it adds the new row instead; a picker that has already
       // used the key for itself (see `RefSearchSelect`) has prevented the default and is left alone.
@@ -267,7 +269,14 @@ function QuickCreate({ refTable, onCreated }: { refTable: string; onCreated: (id
         <Button type="button" variant="ghost" className="flex-1" disabled={saving} onClick={() => setOpen(false)}>
           Cancel
         </Button>
-        <Button type="button" variant="primary" className="flex-1" disabled={saving} onClick={() => void create()}>
+        <Button
+          type="button"
+          variant="primary"
+          className="flex-1"
+          disabled={saving}
+          data-quick-create-add
+          onClick={() => void create()}
+        >
           {saving ? 'Adding…' : `Add ${schema.labelSingular.toLowerCase()}`}
         </Button>
       </div>
