@@ -319,3 +319,4 @@ S315,done,,,2026-12-15,,D288,"Add two border rounds (hdc, sc). Adjust stitch cou
 S316,done,,,2026-12-16,,D289,"Add 2 border rounds (hdc, sc).",Y111,,,,,
 S317,done,,,2026-12-17,,D290,Add 1 border round (dc).,Y112,,,,,
 S318,done,,2026-12-17,2026-12-18,,,,,,,,,
+S319,done,,2026-12-17,2026-12-18,,D291,"Add 2 border rounds (hdc/dc, sc).",Y63,Y131,,,,
